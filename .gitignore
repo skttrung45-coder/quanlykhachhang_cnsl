@@ -1,0 +1,5 @@
+# Ignore large binary / cache files
+data.json
+*.exe
+*.db
+.DS_Store
