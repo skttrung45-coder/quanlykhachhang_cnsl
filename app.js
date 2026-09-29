@@ -213,7 +213,28 @@ function getUniqueValues(data, field) {
     return Array.from(set).sort();
 }
 
-window.mockApiFilters = function(payload) {
+window.isLocalhostApi = false;
+window.isStaticGitHubPages = false;
+
+window.mockApiFilters = async function(payload) {
+    if (window.isLocalhostApi) {
+        try {
+            const res = await fetch('/api/filter-options', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {})
+            });
+            if (res.ok) return await res.json();
+        } catch (err) {
+            console.warn("Lỗi gọi /api/filter-options, dùng fallback client:", err);
+        }
+    }
+
+    if (window.staticEngine && window.staticEngine.isAvailable) {
+        const filters = window.staticEngine.getFilters(payload);
+        if (filters) return filters;
+    }
+
     let filtered = window.allData || [];
     if (payload.donVi && payload.donVi.length) filtered = filtered.filter(r => payload.donVi.includes(r.donVi));
     if (payload.maTuyenDoc && payload.maTuyenDoc.length) filtered = filtered.filter(r => payload.maTuyenDoc.includes(r.maTuyenDoc));
@@ -234,18 +255,38 @@ window.mockApiFilters = function(payload) {
     };
 };
 
-window.mockApiQuery = function(payload) {
+window.mockApiQuery = async function(payload) {
+    if (window.isLocalhostApi) {
+        try {
+            const res = await fetch('/api/query', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {})
+            });
+            if (res.ok) return await res.json();
+        } catch (err) {
+            console.warn("Lỗi gọi /api/query, dùng fallback client:", err);
+        }
+    }
+
+    if (window.staticEngine && window.staticEngine.isAvailable) {
+        const res = await window.staticEngine.query(payload);
+        if (res) return res;
+    }
+
     let df = window.allData || [];
     let stat_grouped = [];
     let yoy_metadata = null;
     
     if (payload.donVi && payload.donVi.length) df = df.filter(r => payload.donVi.includes(r.donVi));
+
     if (payload.maTuyenDoc && payload.maTuyenDoc.length) df = df.filter(r => payload.maTuyenDoc.includes(r.maTuyenDoc));
     if (payload.maPhamVi && payload.maPhamVi.length) df = df.filter(r => payload.maPhamVi.includes(r.maPhamVi));
     if (payload.mucDich && payload.mucDich.length) df = df.filter(r => payload.mucDich.includes(r.mucDich));
     if (payload.maDoiTuongGia && payload.maDoiTuongGia.length) df = df.filter(r => payload.maDoiTuongGia.includes(r.maDoiTuongGia));
     if (payload.nam && payload.nam.length) df = df.filter(r => payload.nam.includes(r.nam));
     if (payload.thang && payload.thang.length) df = df.filter(r => payload.thang.includes(r.thang));
+
     
     if (payload.searchTerm) {
         const term = payload.searchTerm.toLowerCase();
@@ -433,8 +474,27 @@ window.mockApiQuery = function(payload) {
     };
 };
 
-window.mockApiCustomerChanges = function(payload) {
+window.mockApiCustomerChanges = async function(payload) {
+    if (window.isLocalhostApi) {
+        try {
+            const res = await fetch('/api/customer-changes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {})
+            });
+            if (res.ok) return await res.json();
+        } catch (err) {
+            console.warn("Lỗi gọi /api/customer-changes, dùng fallback client:", err);
+        }
+    }
+
+    if (window.staticEngine && window.staticEngine.isAvailable) {
+        const res = await window.staticEngine.customerChanges(payload);
+        if (res) return res;
+    }
+
     let df = window.allData || [];
+
     if (payload.donVi && payload.donVi.length) df = df.filter(r => payload.donVi.includes(r.donVi));
     
     const dfA = df.filter(r => r.nam === payload.namA && payload.thangA.includes(r.thang));
@@ -503,8 +563,27 @@ window.mockApiCustomerChanges = function(payload) {
     };
 };
 
-window.mockApiTopVolumeChanges = function(payload) {
+window.mockApiTopVolumeChanges = async function(payload) {
+    if (window.isLocalhostApi) {
+        try {
+            const res = await fetch('/api/top-growth', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {})
+            });
+            if (res.ok) return await res.json();
+        } catch (err) {
+            console.warn("Lỗi gọi /api/top-growth, dùng fallback client:", err);
+        }
+    }
+
+    if (window.staticEngine && window.staticEngine.isAvailable) {
+        const res = await window.staticEngine.topVolumeChanges(payload);
+        if (res) return res;
+    }
+
     let df = window.allData || [];
+
     if (payload.donVi && payload.donVi.length) df = df.filter(r => payload.donVi.includes(r.donVi));
     if (payload.maTuyenDoc && payload.maTuyenDoc.length) df = df.filter(r => payload.maTuyenDoc.includes(r.maTuyenDoc));
     if (payload.maPhamVi && payload.maPhamVi.length) df = df.filter(r => payload.maPhamVi.includes(r.maPhamVi));
@@ -513,6 +592,7 @@ window.mockApiTopVolumeChanges = function(payload) {
 
     const thangAArr = Array.isArray(payload.thangA) ? payload.thangA : [payload.thangA];
     const thangBArr = Array.isArray(payload.thangB) ? payload.thangB : [payload.thangB];
+
 
     const dfA = df.filter(r => r.nam === payload.namA && thangAArr.includes(r.thang));
     const dfB = df.filter(r => r.nam === payload.namB && thangBArr.includes(r.thang));
@@ -772,7 +852,7 @@ window.clientSideExport = async function(basePayload, currentTab) {
             donVi: activeFilters.donVi,
             isExport: true
         };
-        const changes = window.mockApiCustomerChanges(payload);
+        const changes = await window.mockApiCustomerChanges(payload);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(changes.newCustomers), "KH_Moi");
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(changes.reinstatedCustomers), "KH_LapLai");
@@ -798,7 +878,7 @@ window.clientSideExport = async function(basePayload, currentTab) {
             maDoiTuongGia: activeFilters.maDoiTuongGia,
             isExport: true
         };
-        const res = window.mockApiTopVolumeChanges(payload);
+        const res = await window.mockApiTopVolumeChanges(payload);
         const exportRows = res.records.map((r, i) => ({
             "STT": i + 1,
             "Mã KH": r.maKhachHang,
@@ -818,7 +898,8 @@ window.clientSideExport = async function(basePayload, currentTab) {
     }
 
     basePayload.limit = 9999999;
-    const q = window.mockApiQuery(basePayload);
+    const q = await window.mockApiQuery(basePayload);
+
     
     const wb = XLSX.utils.book_new();
     if (currentTab === 'summary') {
@@ -986,9 +1067,61 @@ function getGitHubInputPath(relPath = '') {
 // Fetch from Github /input folder & Sync
 window.syncDataFromGithub = async function(forceRefresh = false) {
     try {
+        // 1. Kiểm tra nếu đang chạy với Localhost SQLite Backend
+        const isLocalhostHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        if (isLocalhostHost) {
+            try {
+                const apiRes = await fetch('/api/status', { cache: 'no-store' });
+                if (apiRes.ok) {
+                    const apiData = await apiRes.json();
+                    if (apiData.status === 'ok') {
+                        window.isLocalhostApi = true;
+                        console.log("Đã kết nối thành công Localhost SQLite Engine:", apiData);
+                        window.updateGithubSyncUIStatus(`🟢 Localhost SQLite: ${apiData.totalRecords.toLocaleString('vi-VN')} dòng (< 20ms)`);
+                        
+                        const btnClear = document.getElementById('btn-clear-cache');
+                        if (btnClear) btnClear.classList.add('hidden');
+
+                        for (let key in activeFilters) {
+                            activeFilters[key] = [];
+                        }
+                        if (window.hideLoading) window.hideLoading();
+                        await fetchFilterOptions();
+                        await applyFilters();
+                        return true;
+                    }
+                }
+            } catch (apiErr) {
+                console.log("Localhost SQLite API không khả dụng, chuyển sang Static GitHub Pages Engine...");
+            }
+        }
+
+        // 2. Kiểm tra nếu đang chạy chế độ Static GitHub Pages (data/summary.json)
+        if (window.staticEngine) {
+            const staticReady = await window.staticEngine.init();
+            if (staticReady) {
+                window.isStaticGitHubPages = true;
+                const recCount = window.staticEngine.summaryData.totalRecords || 0;
+                window.updateGithubSyncUIStatus(`🟢 GitHub Pages: ${recCount.toLocaleString('vi-VN')} dòng (Cube + Chunks)`);
+                
+                const btnClear = document.getElementById('btn-clear-cache');
+                if (btnClear) btnClear.classList.add('hidden');
+
+                for (let key in activeFilters) {
+                    activeFilters[key] = [];
+                }
+                if (window.hideLoading) window.hideLoading();
+                await fetchFilterOptions();
+                await applyFilters();
+                return true;
+            }
+        }
+
         window.updateGithubSyncUIStatus('🔄 Đang kiểm tra dữ liệu trên máy chủ GitHub...');
         
         const listUrl = `${getGitHubInputPath()}?t=${Date.now()}`;
+
+
         console.log("Fetching GitHub file list from:", listUrl);
         const response = await fetch(listUrl, { cache: 'no-store' });
         
