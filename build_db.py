@@ -33,7 +33,7 @@ COLUMN_ALIASES = {
     'tenKhachHang': ['tenkhachhang', 'tên khách hàng', 'tên kh', 'ten_kh'],
     'nam': ['nam', 'năm'],
     'thang': ['thang', 'tháng'],
-    'maTuyenDoc': ['matuyendoc', 'mã tuyến đọc', 'mã tuyến', 'tuyến đọc'],
+    'maTuyenDoc': ['matuyendoc', 'mã tuyến đọc', 'mã tuyến', 'tuyến đọc', 'tuyen', 'tuyến'],
     'maPhamVi': ['maphamvi', 'mã phạm vi', 'phạm vi'],
     'mucDich': ['mucdich', 'mục đích sd', 'mục đích sử dụng', 'mục đích'],
     'maDoiTuongGia': ['madoituonggia', 'mã đối tượng giá', 'đối tượng giá', 'mức giá'],
@@ -251,23 +251,43 @@ def import_from_json(conn, json_path):
 # ==========================================================
 
 def extract_period_from_path(rel_path):
-    """Đoán năm/tháng từ đường dẫn, ví dụ '2026/09.xlsb' -> (2026, 9). Trả về 0 nếu không xác định được."""
+    """Đoán năm/tháng từ đường dẫn, ví dụ '2026/09.xlsb' hoặc '2021/1_rutgon_converted.xlsb' -> (2026, 9)."""
     normalized = (rel_path or '').replace('\\', '/')
     year_match = re.search(r'(?:^|/)(20\d\d)(?:/|_|-|\b)', normalized) or re.search(r'\b(20\d\d)\b', normalized)
     year = int(year_match.group(1)) if year_match else 0
-    month_match = re.search(r'(?:^|[^\d])(\d{1,2})\.(?:xls|xlsx|xlsb)$', os.path.basename(normalized), re.IGNORECASE)
+    basename = os.path.basename(normalized)
+    month_match = re.search(r'(?:^|[^\d])(\d{1,2})\.(?:xls|xlsx|xlsb)$', basename, re.IGNORECASE)
     month = int(month_match.group(1)) if month_match else 0
+    if not (1 <= month <= 12):
+        leading_match = re.match(r'^(\d{1,2})(?:[_\-\s.]|$)', basename)
+        month = int(leading_match.group(1)) if leading_match else 0
     if not (1 <= month <= 12):
         month = 0
     return year, month
+
+
+def _has_calamine():
+    try:
+        import python_calamine  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 def read_excel_normalized(full_path, forced_year=0, forced_month=0):
     """Đọc file Excel và chuẩn hoá về đúng 15 cột của bảng water_data với kiểu dữ liệu thống nhất."""
     import pandas as pd
 
-    engine = 'pyxlsb' if full_path.lower().endswith('.xlsb') else None
-    df = pd.read_excel(full_path, engine=engine)
+    lower = full_path.lower()
+    df = None
+    if _has_calamine():
+        try:
+            df = pd.read_excel(full_path, engine='calamine')
+        except Exception as e:
+            print(f"[!] calamine đọc {full_path} lỗi ({e}), chuyển sang engine dự phòng...")
+    if df is None:
+        engine = 'pyxlsb' if lower.endswith('.xlsb') else None
+        df = pd.read_excel(full_path, engine=engine)
 
     # Chuẩn hoá tên cột
     rename_map = {}

@@ -1502,7 +1502,12 @@ function getGitHubInputPath(relPath = '') {
 }
 
 // Fetch from Github /input folder & Sync
+window._syncInFlight = null;
 window.syncDataFromGithub = async function(forceRefresh = false) {
+    if (!forceRefresh && window._syncInFlight) {
+        return window._syncInFlight;
+    }
+    const runSync = async () => {
     try {
         // 1. Kiểm tra nếu đang chạy với Localhost SQLite Backend
         const isLocalhostHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
@@ -1551,15 +1556,14 @@ window.syncDataFromGithub = async function(forceRefresh = false) {
 
         // 2. Kiểm tra nếu đang chạy chế độ Static GitHub Pages (data/summary.json)
         if (window.staticEngine) {
-            if (forceRefresh) {
-                window.staticEngine.summaryData = null;
-                window.staticEngine.loadedChunks = {};
-            }
-            const staticReady = await window.staticEngine.init();
+            const staticReady = await window.staticEngine.init(forceRefresh);
             if (staticReady) {
                 window.isStaticGitHubPages = true;
                 const recCount = window.staticEngine.summaryData.totalRecords || 0;
-                window.updateGithubSyncUIStatus(`🟢 GitHub Pages: ${recCount.toLocaleString('vi-VN')} dòng (Cube + Chunks)`);
+                const periodCount = (window.staticEngine.summaryData.monthly || []).length;
+                const builtAt = window.staticEngine.summaryData.builtAt || '';
+                const statusSuffix = builtAt ? `${periodCount} kỳ · cập nhật ${builtAt}` : `${periodCount} kỳ`;
+                window.updateGithubSyncUIStatus(`🟢 GitHub Pages: ${recCount.toLocaleString('vi-VN')} dòng (${statusSuffix})`);
                 
                 const btnClear = document.getElementById('btn-clear-cache');
                 if (btnClear) btnClear.classList.add('hidden');
@@ -1653,6 +1657,16 @@ window.syncDataFromGithub = async function(forceRefresh = false) {
         window.updateGithubSyncUIStatus(`❌ Lỗi kết nối GitHub: ${err.message}`, true);
         return false;
     }
+    };
+
+    const p = runSync();
+    if (!forceRefresh) {
+        window._syncInFlight = p;
+        p.finally(() => {
+            if (window._syncInFlight === p) window._syncInFlight = null;
+        });
+    }
+    return p;
 };
 
 window.fetchFromInputFolder = async function(silentError = false, preloadedList = null) {

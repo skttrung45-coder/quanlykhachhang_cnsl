@@ -17,17 +17,33 @@ function getStaticDataUrl(relPath) {
 window.staticEngine = {
     summaryData: null,
     loadedChunks: {},
+    chunkVersions: {},
     isAvailable: false,
 
-    async init() {
-        if (this.summaryData) return true;
+    async init(force = false) {
+        if (this.summaryData && !force) return true;
         try {
-            const url = getStaticDataUrl('data/summary.json');
+            const url = `${getStaticDataUrl('data/summary.json')}?t=${Date.now()}`;
             const res = await fetch(url, { cache: 'no-store' });
             if (!res.ok) return false;
-            this.summaryData = await res.json();
+            const nextSummary = await res.json();
+            const nextVersions = nextSummary.chunkVersions || {};
+
+            // Xoá cache chunk trong bộ nhớ đối với các kỳ đã thay đổi hoặc bị xoá
+            if (Object.keys(nextVersions).length > 0) {
+                for (const key of Object.keys(this.loadedChunks)) {
+                    if (!nextVersions[key] || this.chunkVersions[key] !== nextVersions[key]) {
+                        delete this.loadedChunks[key];
+                    }
+                }
+            } else if (force) {
+                this.loadedChunks = {};
+            }
+
+            this.summaryData = nextSummary;
+            this.chunkVersions = nextVersions;
             this.isAvailable = true;
-            console.log(`[StaticEngine] Đã nạp thành công summary.json (${this.summaryData.totalRecords.toLocaleString('vi-VN')} dòng tổng hợp). URL: ${url}`);
+            console.log(`[StaticEngine] Đã nạp summary.json (${(this.summaryData.totalRecords || 0).toLocaleString('vi-VN')} dòng, ${(this.summaryData.monthly || []).length} kỳ, cập nhật: ${this.summaryData.builtAt || ''}).`);
             return true;
         } catch (e) {
             console.log("[StaticEngine] Không tìm thấy data/summary.json (chạy fallback):", e.message);
@@ -40,7 +56,9 @@ window.staticEngine = {
         if (this.loadedChunks[key]) return this.loadedChunks[key];
 
         try {
-            const url = getStaticDataUrl(`data/chunks/${key}.json`);
+            const ver = (this.chunkVersions && this.chunkVersions[key]) || (this.summaryData && this.summaryData.builtAt) || '';
+            const baseUrl = getStaticDataUrl(`data/chunks/${key}.json`);
+            const url = ver ? `${baseUrl}?v=${encodeURIComponent(ver)}` : baseUrl;
             const res = await fetch(url);
 
             if (!res.ok) return null;

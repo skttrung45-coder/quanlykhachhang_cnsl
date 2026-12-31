@@ -1,31 +1,61 @@
-name: Auto Update Input List
+name: Auto Sync Input Data for GitHub Pages
 
 on:
   push:
+    branches:
+      - main
     paths:
-      - 'input/**'
+      - 'input/**/*.xlsb'
+      - 'input/**/*.xlsx'
+      - 'input/**/*.xls'
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Buộc build lại toàn bộ dữ liệu từ thư mục input/'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-input-data
+  cancel-in-progress: false
 
 jobs:
-  update-list:
+  sync-data:
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          python-version: '3.11'
 
-      - name: Generate input/list.json
-        run: python update_list.py
+      - name: Install fast Excel readers
+        run: pip install --quiet python-calamine pyxlsb openpyxl
 
-      - name: Commit and push if changed
+      - name: Build incremental GitHub Pages data
+        run: |
+          if [ "${{ inputs.force_rebuild }}" = "true" ]; then
+            python build_github_pages.py --force
+          else
+            python build_github_pages.py
+          fi
+
+      - name: Commit and push updated data
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add input/list.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto update input/list.json" && git push)
+          git add -A data/chunks data/cubes data/summary.json data/manifest.json input/list.json
+          if git diff --staged --quiet; then
+            echo "Không có dữ liệu mới cần commit."
+          else
+            git commit -m "Auto sync data from input/ [skip ci]"
+            git pull --rebase origin main
+            git push origin main
+          fi
