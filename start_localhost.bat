@@ -8,15 +8,16 @@ echo   HE THONG QUAN LY ^& THONG KE HOA DON NUOC - LOCALHOST
 echo ============================================================
 echo.
 
-:: 1. Tu dong kiem tra va khoi tao SQLite data.db neu chua co
-if not exist "data.db" (
-    echo [1/3] Dang khoi tao co so du lieu SQLite data.db...
-    where python >nul 2>&1
-    if not errorlevel 1 (
-        python build_db.py
-    )
+:: 1. Tu dong kiem tra va khoi tao/dong bo SQLite data.db tu thu muc input
+echo [1/3] Kiem tra va dong bo co so du lieu SQLite data.db tu thu muc input...
+where python >nul 2>&1
+if not errorlevel 1 (
+    python build_db.py
 ) else (
-    echo [1/3] Co so du lieu SQLite data.db da san sang!
+    where py >nul 2>&1
+    if not errorlevel 1 (
+        py build_db.py
+    )
 )
 
 :: 2. Kiem tra va chon cong (Port) kha dung

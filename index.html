@@ -12,8 +12,8 @@
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
     <!-- SheetJS CDN -->
     <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
-    <script src="static_engine.js"></script>
-    <script src="app.js"></script>
+    <script src="static_engine.js?v=20261027_5"></script>
+    <script src="app.js?v=20261027_5"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body {
@@ -337,13 +337,23 @@
                     </button>
                     <p id="github-sync-status" class="text-[11px] text-emerald-600 font-medium mt-0.5 hidden"></p>
                     
-                    <details class="mt-2 text-xs">
-                        <summary class="cursor-pointer text-slate-500 font-semibold hover:text-slate-700 py-1">📂 Nạp file phụ từ máy cá nhân</summary>
+                    <details class="mt-2 text-xs" id="upload-details">
+                        <summary class="cursor-pointer text-slate-500 font-semibold hover:text-slate-700 py-1" id="upload-summary-label">📂 Nạp file phụ từ máy cá nhân</summary>
                         <div class="pt-2 flex flex-col gap-2">
+                            <p id="upload-mode-hint" class="text-[10px] leading-snug text-slate-400">Dữ liệu chỉ được lưu tạm trên trình duyệt này.</p>
                             <input type="file" id="file-upload" multiple accept=".xlsx, .xls, .xlsb" class="text-xs p-1 border border-slate-300 rounded-lg bg-slate-50 w-full" />
+                            <div id="upload-period-override" class="hidden grid grid-cols-2 gap-1.5">
+                                <select id="upload-override-nam" class="text-[11px] p-1 border border-slate-300 rounded-lg bg-white" title="Chỉ dùng khi file không có cột Năm">
+                                    <option value="">Năm: tự động</option>
+                                </select>
+                                <select id="upload-override-thang" class="text-[11px] p-1 border border-slate-300 rounded-lg bg-white" title="Chỉ dùng khi file không có cột Tháng">
+                                    <option value="">Tháng: tự động</option>
+                                </select>
+                            </div>
                             <button onclick="handleFileUpload()" id="btn-load-file" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition shadow-sm w-full">
                                 Nạp File Thủ Công
                             </button>
+                            <div id="upload-result" class="hidden text-[11px] leading-snug rounded-lg border p-2"></div>
                         </div>
                     </details>
                     
@@ -419,6 +429,9 @@
                 <button onclick="applyFilters()" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2.5 rounded-lg text-sm shadow transition-all duration-200 flex items-center justify-center gap-2">
                     ⚡ Áp dụng Bộ lọc
                 </button>
+                <button onclick="switchTab('zerovol')" class="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2.5 px-3 rounded-lg text-xs shadow transition-all duration-200 flex items-center justify-center gap-1.5">
+                    🔎 Rà soát KH 3 Tháng SL=0 &amp; Hủy
+                </button>
                 <button onclick="resetFilters()" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-lg text-xs font-medium transition flex items-center justify-center gap-2">
                     🔄 Xóa các bộ lọc
                 </button>
@@ -449,22 +462,25 @@
 
             <!-- Tabs dữ liệu chi tiết & Báo cáo tổng kết -->
             <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden flex flex-col">
-                <div class="border-b bg-slate-50 flex flex-col sm:flex-row justify-between items-start sm:items-center px-3 sm:px-4 py-2 gap-2">
-                    <div class="tab-container flex gap-1 sm:gap-2 overflow-x-auto w-full sm:w-auto">
-                        <button id="tab-detail" onclick="switchTab('detail')" class="px-4 py-3 text-sm font-semibold border-b-2 border-blue-700 text-blue-700 transition">
+                <div class="border-b bg-slate-50 flex flex-wrap justify-between items-center px-3 sm:px-4 py-2 gap-2">
+                    <div class="tab-container flex flex-wrap gap-1 sm:gap-1.5 w-full xl:w-auto">
+                        <button id="tab-detail" onclick="switchTab('detail')" class="px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-blue-700 text-blue-700 transition whitespace-nowrap">
                             Dữ liệu hóa đơn chi tiết
                         </button>
-                        <button id="tab-summary" onclick="switchTab('summary')" class="px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition">
+                        <button id="tab-summary" onclick="switchTab('summary')" class="px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition whitespace-nowrap">
                             Bảng thống kê tổng hợp
                         </button>
-                        <button id="tab-charts" onclick="switchTab('charts')" class="px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition">
+                        <button id="tab-charts" onclick="switchTab('charts')" class="px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition whitespace-nowrap">
                             📊 Biểu đồ thống kê
                         </button>
-                        <button id="tab-custchange" onclick="switchTab('custchange')" class="px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition">
+                        <button id="tab-custchange" onclick="switchTab('custchange')" class="px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition whitespace-nowrap">
                             🔄 Biến động KH
                         </button>
-                        <button id="tab-topgrowth" onclick="switchTab('topgrowth')" class="px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition">
+                        <button id="tab-topgrowth" onclick="switchTab('topgrowth')" class="px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition whitespace-nowrap">
                             📈 Top Tăng/Giảm SL
+                        </button>
+                        <button id="tab-zerovol" onclick="switchTab('zerovol')" class="px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-amber-700 bg-amber-50/70 hover:bg-amber-100/80 rounded-t-lg transition whitespace-nowrap">
+                            🔎 KH 3 Tháng SL=0 &amp; Hủy
                         </button>
                     </div>
                     <div class="flex items-center gap-3">
@@ -492,7 +508,7 @@
                     <!-- Thanh tìm kiếm (chỉ hiện cho tab detail) -->
                     <div id="detail-search-bar" class="p-3 border-b bg-white flex items-center gap-3 transition">
                         <label class="text-xs font-semibold text-slate-500 whitespace-nowrap">Tìm kiếm:</label>
-                        <input type="text" id="detail-search-input" placeholder="Nhập Mã khách hàng hoặc Tên khách hàng..." class="flex-1 max-w-sm p-1.5 border border-slate-300 rounded text-sm bg-white focus:outline-none focus:ring-1 focus:ring-blue-500" onkeydown="if(event.key === 'Enter') triggerDetailSearch()">
+                        <input type="text" id="detail-search-input" placeholder="Nhập Mã khách hàng hoặc Tên khách hàng..." class="flex-1 max-w-sm p-1.5 border border-slate-300 rounded text-sm bg-white focus:outline-none focus:ring-1 focus:ring-blue-500" oninput="handleDetailSearchInput()" onkeydown="if(event.key === 'Enter') triggerDetailSearch()">
                         <button onclick="triggerDetailSearch()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3 py-1.5 rounded transition">
                             🔍 Tìm
                         </button>
@@ -590,6 +606,14 @@
 
                 <!-- Panel: Customer Changes (Biến động KH) -->
                 <div id="panel-custchange" class="hidden p-6">
+                    <div class="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="text-xs text-amber-900">
+                            <strong>🔎 Chức năng mới:</strong> Tìm danh sách khách hàng có <strong>sản lượng = 0 liên tiếp 3 tháng trước</strong> và đối chiếu với <strong>Tổng danh sách KH tháng thứ 4</strong> (Có phát sinh sản lượng / Khách hàng hủy).
+                        </div>
+                        <button onclick="switchTab('zerovol')" class="bg-amber-600 hover:bg-amber-700 text-white font-bold px-4 py-2 rounded-lg text-xs whitespace-nowrap shadow-sm transition">
+                            ➔ Mở chức năng KH 3 Tháng SL=0 &amp; Hủy
+                        </button>
+                    </div>
                     <div class="bg-slate-50 rounded-xl p-5 border border-slate-200 mb-6">
                         <h3 class="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">🔍 Chọn 2 kỳ so sánh</h3>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -874,6 +898,256 @@
                         <p class="text-sm">Chọn tiêu chí và nhấn <strong>"Thống kê Top Khách Hàng"</strong> để tìm danh sách KH tăng/giảm sản lượng nhiều nhất.</p>
                     </div>
                 </div>
+
+                <!-- Panel: Zero Volume 3 Consecutive Months & Month 4 Active / Cancelled -->
+                <div id="panel-zerovol" class="hidden p-6">
+                    <div class="bg-slate-50 rounded-xl p-5 border border-slate-200 mb-6">
+                        <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+                            <div>
+                                <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                    🔎 Quy trình 2 bước: Tìm DS KH có sản lượng = 0 liên tiếp 3 tháng trước ➔ So sánh với Tổng DS KH tháng thứ 4
+                                </h3>
+                                <p class="text-xs text-slate-500 mt-0.5">
+                                    <strong>Bước 1:</strong> Lọc danh sách khách hàng có <code class="bg-slate-200 px-1 rounded">Sản lượng = 0</code> trong 3 tháng liên tiếp (VD: T6 - T8).
+                                    <strong>Bước 2:</strong> So sánh danh sách đó với <strong>Tổng danh sách KH tháng thứ 4</strong> (VD: T9) — Có mặt ➔ <strong>Có phát sinh sản lượng</strong>; Không có mặt ➔ <strong>Khách hàng hủy</strong>.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                            <!-- Bước 1: Chọn 3 tháng liên tiếp SL = 0 -->
+                            <div class="lg:col-span-5 bg-white rounded-lg p-3.5 border-2 border-amber-200 flex flex-col justify-between">
+                                <div>
+                                    <div class="flex items-center justify-between mb-2">
+                                        <p class="text-xs font-bold text-amber-800">1️⃣ BƯỚC 1: TÌM DS KH CÓ SL = 0 LIÊN TIẾP 3 THÁNG</p>
+                                        <span id="zv-step1-range-badge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">06/2026 - 08/2026</span>
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-3 mb-2.5">
+                                        <div>
+                                            <label class="block text-[10px] text-slate-500 font-semibold mb-0.5">Từ tháng (Tháng thứ 1)</label>
+                                            <select id="zv-thang1" onchange="onChangeZeroVolStep1Period()" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none font-semibold"></select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-[10px] text-slate-500 font-semibold mb-0.5">Năm</label>
+                                            <select id="zv-nam1" onchange="onChangeZeroVolStep1Period()" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none font-semibold"></select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button onclick="fetchZeroVolStep1()" class="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 px-4 rounded-lg text-xs shadow-sm transition flex items-center justify-center gap-1.5">
+                                    1️⃣ Tìm DS KH có SL = 0 trong 3 tháng liên tiếp
+                                </button>
+                            </div>
+
+                            <!-- Bước 2: So sánh với Tổng DS KH Tháng thứ 4 -->
+                            <div class="lg:col-span-5 bg-white rounded-lg p-3.5 border-2 border-blue-200 flex flex-col justify-between">
+                                <div>
+                                    <div class="flex items-center justify-between mb-2">
+                                        <p class="text-xs font-bold text-blue-800">2️⃣ BƯỚC 2: SO SÁNH VỚI TỔNG DS KH THÁNG THỨ 4</p>
+                                        <span id="zv-step2-target-badge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-900 border border-blue-300">Tháng 09/2026</span>
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-3 mb-2.5">
+                                        <div>
+                                            <label class="block text-[10px] text-slate-500 font-semibold mb-0.5">Tháng thứ 4 (Kỳ đối chiếu)</label>
+                                            <select id="zv-thang4" onchange="updateZeroVolPeriodPreview()" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold"></select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-[10px] text-slate-500 font-semibold mb-0.5">Năm</label>
+                                            <select id="zv-nam4" onchange="updateZeroVolPeriodPreview()" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold"></select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button onclick="fetchZeroVolumeCheck()" class="w-full bg-gradient-to-r from-blue-700 to-indigo-700 hover:from-blue-800 hover:to-indigo-800 text-white font-semibold py-2 px-4 rounded-lg text-xs shadow-sm transition flex items-center justify-center gap-1.5">
+                                    2️⃣ So sánh DS 3 tháng SL=0 với Tổng DS KH Tháng thứ 4
+                                </button>
+                            </div>
+
+                            <!-- Tùy chọn lọc phụ -->
+                            <div class="lg:col-span-2 bg-white rounded-lg p-3.5 border border-slate-200 flex flex-col justify-between">
+                                <div>
+                                    <p class="text-xs font-bold text-indigo-700 mb-2">⚙️ TÙY CHỌN</p>
+                                    <label class="block text-[10px] text-slate-500 font-semibold mb-0.5">SL tối thiểu ở T4 (m³)</label>
+                                    <input type="number" id="zv-minVolume" value="0" min="0" step="1" placeholder="Mặc định >= 0" class="w-full p-2 border border-slate-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium">
+                                </div>
+                                <p class="text-[10px] text-slate-400 mt-2 leading-tight">
+                                    Mặc định = 0 (Tính cả KH có SL = 0 miễn còn trong DS T4).
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- Sơ đồ quy trình 2 bước & Tìm nhanh -->
+                        <div class="mt-4 pt-3 border-t border-slate-200 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+                            <div id="zv-period-preview" class="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span class="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-semibold">Bước 1 (3 tháng SL=0): --/---- ➔ --/----</span>
+                                <span class="text-blue-600 font-bold">➔ So sánh với ➔</span>
+                                <span class="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-300 text-blue-800 font-bold">Bước 2 (Tổng DS KH): --/----</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <div class="relative flex items-center">
+                                    <input type="text" id="zv-search-input" oninput="filterZeroVolTablesClient()" onkeydown="if(event.key==='Enter') fetchZeroVolumeCheck()" placeholder="Lọc nhanh Mã KH, Tên KH, Tuyến..." class="w-64 p-2 pl-3 pr-8 border border-slate-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                                    <button onclick="clearZeroVolSearch()" class="absolute right-2 text-slate-400 hover:text-slate-600 text-xs" title="Xóa tìm kiếm">✖</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Cảnh báo nếu thiếu kỳ dữ liệu -->
+                        <div id="zv-missing-warning" class="hidden mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs font-medium"></div>
+                    </div>
+
+                    <!-- KPI Cards -->
+                    <div id="zv-kpi" class="hidden grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mb-6">
+                        <div onclick="setZeroVolViewMode('step1')" class="cursor-pointer bg-gradient-to-br from-amber-50 to-orange-50 p-3.5 sm:p-4 rounded-xl border border-amber-200 shadow-sm hover:shadow-md transition">
+                            <p class="text-[10px] text-amber-800 font-bold uppercase">1️⃣ DS KH 3 THÁNG SL = 0</p>
+                            <h4 id="zv-kpi-total3m" class="text-lg sm:text-xl font-bold text-amber-900 mt-1">0</h4>
+                            <p id="zv-kpi-sub-3m" class="text-[10px] text-amber-700 mt-0.5">T1, T2, T3 đều = 0 m³</p>
+                        </div>
+                        <div class="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200 shadow-sm">
+                            <p class="text-[10px] text-slate-500 font-bold uppercase">📋 TỔNG DS KH THÁNG THỨ 4</p>
+                            <h4 id="zv-kpi-totalm4all" class="text-lg sm:text-xl font-bold text-slate-800 mt-1">0</h4>
+                            <p id="zv-kpi-sub-m4all" class="text-[10px] text-slate-400 mt-0.5">Tổng KH kỳ đối chiếu</p>
+                        </div>
+                        <div onclick="setZeroVolViewMode('active')" class="cursor-pointer bg-gradient-to-br from-emerald-50 to-green-50 p-3.5 sm:p-4 rounded-xl border border-emerald-200 shadow-sm hover:shadow-md transition">
+                            <p class="text-[10px] text-emerald-700 font-bold uppercase">✅ CÓ PHÁT SINH SẢN LƯỢNG</p>
+                            <h4 id="zv-kpi-active" class="text-lg sm:text-xl font-bold text-emerald-700 mt-1">0</h4>
+                            <p id="zv-kpi-active-sub" class="text-[10px] text-emerald-600 mt-0.5">Có trong tổng DS KH tháng 4</p>
+                        </div>
+                        <div onclick="setZeroVolViewMode('cancelled')" class="cursor-pointer bg-gradient-to-br from-red-50 to-rose-50 p-3.5 sm:p-4 rounded-xl border border-red-200 shadow-sm hover:shadow-md transition">
+                            <p class="text-[10px] text-red-700 font-bold uppercase">❌ KHÁCH HÀNG HỦY</p>
+                            <h4 id="zv-kpi-cancelled" class="text-lg sm:text-xl font-bold text-red-700 mt-1">0</h4>
+                            <p class="text-[10px] text-red-600 mt-0.5">Không có trong tổng DS KH tháng 4</p>
+                        </div>
+                        <div class="col-span-2 lg:col-span-1 bg-gradient-to-br from-blue-50 to-indigo-50 p-3.5 sm:p-4 rounded-xl border border-blue-200 shadow-sm">
+                            <p class="text-[10px] text-blue-700 font-bold uppercase">💧 TỔNG SL &amp; TIỀN THÁNG 4</p>
+                            <h4 id="zv-kpi-active-vol" class="text-lg sm:text-xl font-bold text-blue-800 mt-1">0 m³</h4>
+                            <p id="zv-kpi-active-money" class="text-[10px] text-blue-600 font-semibold mt-0.5">Tổng tiền: 0 đ</p>
+                        </div>
+                    </div>
+
+                    <!-- Thanh chuyển chế độ xem bảng -->
+                    <div id="zv-view-toolbar" class="hidden flex flex-wrap items-center justify-between gap-2 mb-4 bg-slate-100 p-2 rounded-xl border border-slate-200">
+                        <div class="flex flex-wrap gap-1.5">
+                            <button id="zv-btn-mode-step1" onclick="setZeroVolViewMode('step1')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-700 hover:bg-amber-50 border border-slate-200 transition">
+                                1️⃣ DS Bước 1: KH 3 tháng SL = 0 (<span id="zv-tab-count-step1">0</span>)
+                            </button>
+                            <button id="zv-btn-mode-split" onclick="setZeroVolViewMode('split')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-700 text-white shadow-sm transition">
+                                2️⃣ Kết quả Bước 2: Xem song song 2 bảng
+                            </button>
+                            <button id="zv-btn-mode-active" onclick="setZeroVolViewMode('active')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-700 hover:bg-emerald-50 border border-slate-200 transition">
+                                ✅ Có trong DS Tháng 4 - Có phát sinh SL (<span id="zv-tab-count-active">0</span>)
+                            </button>
+                            <button id="zv-btn-mode-cancelled" onclick="setZeroVolViewMode('cancelled')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-700 hover:bg-red-50 border border-slate-200 transition">
+                                ❌ Không có trong DS Tháng 4 - KH hủy (<span id="zv-tab-count-cancelled">0</span>)
+                            </button>
+                        </div>
+                        <span id="zv-filter-summary-text" class="text-[11px] text-slate-600 font-semibold px-2"></span>
+                    </div>
+
+                    <!-- Khu vực hiển thị bảng kết quả -->
+                    <div id="zv-results" class="hidden">
+                        <!-- Bảng Bước 1: Danh sách KH có SL = 0 liên tiếp 3 tháng trước -->
+                        <div id="zv-card-step1" class="hidden bg-white rounded-xl border border-amber-200 shadow-sm overflow-hidden flex flex-col mb-6">
+                            <div class="bg-amber-50 px-4 py-3 border-b border-amber-200 flex flex-wrap justify-between items-center gap-2">
+                                <div>
+                                    <h4 class="text-sm font-bold text-amber-900 flex items-center gap-1.5">
+                                        1️⃣ Danh sách khách hàng có sản lượng = 0 liên tiếp 3 tháng trước
+                                        <span id="zv-step1-badge" class="bg-amber-600 text-white text-[10px] px-2 py-0.5 rounded-full ml-1">0</span>
+                                    </h4>
+                                    <p id="zv-step1-subtitle" class="text-[11px] text-amber-700 mt-0.5">Danh sách gốc dùng để đối chiếu với Tổng danh sách khách hàng ở tháng thứ 4</p>
+                                </div>
+                                <button onclick="setZeroVolViewMode('split')" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-sm transition">
+                                    ➔ Xem kết quả so sánh với Tháng thứ 4
+                                </button>
+                            </div>
+                            <div class="overflow-x-auto max-h-[480px]">
+                                <table class="w-full text-left border-collapse text-xs">
+                                    <thead class="bg-amber-50/60 text-slate-700 font-bold border-b sticky top-0 z-10">
+                                        <tr>
+                                            <th class="p-2.5">STT</th>
+                                            <th class="p-2.5">Mã KH</th>
+                                            <th class="p-2.5">Tên Khách Hàng</th>
+                                            <th class="p-2.5">ĐV</th>
+                                            <th class="p-2.5">Tuyến đọc</th>
+                                            <th class="p-2.5">Mục đích</th>
+                                            <th class="p-2.5 text-center">SL 3 tháng (T1·T2·T3)</th>
+                                            <th class="p-2.5 text-right">Tiền kỳ T3</th>
+                                            <th class="p-2.5 text-center">Đối chiếu Tổng DS KH T4</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="zv-step1-rows" class="divide-y"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div id="zv-grid-container" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            <!-- Bảng Bước 2A: Có trong tổng DS KH tháng thứ 4 -> Có phát sinh sản lượng -->
+                            <div id="zv-card-active" class="bg-white rounded-xl border border-emerald-200 shadow-sm overflow-hidden flex flex-col">
+                                <div class="bg-emerald-50 px-4 py-3 border-b border-emerald-200 flex justify-between items-center">
+                                    <div>
+                                        <h4 class="text-sm font-bold text-emerald-900 flex items-center gap-1.5">
+                                            ✅ KH có phát sinh sản lượng (Có trong tổng DS KH Tháng 4)
+                                            <span id="zv-active-badge" class="bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded-full ml-1">0</span>
+                                        </h4>
+                                        <p id="zv-active-subtitle" class="text-[11px] text-emerald-700 mt-0.5">Có trong DS 3 tháng SL = 0 và có mặt trong tổng danh sách KH tháng thứ 4 (tính cả SL = 0)</p>
+                                    </div>
+                                </div>
+                                <div class="overflow-x-auto max-h-[480px]">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-emerald-50/60 text-slate-700 font-bold border-b sticky top-0 z-10">
+                                            <tr>
+                                                <th class="p-2.5">STT</th>
+                                                <th class="p-2.5">Mã KH</th>
+                                                <th class="p-2.5">Tên Khách Hàng</th>
+                                                <th class="p-2.5">ĐV</th>
+                                                <th class="p-2.5">Tuyến đọc</th>
+                                                <th class="p-2.5">Mục đích</th>
+                                                <th class="p-2.5 text-center">3 tháng trước</th>
+                                                <th class="p-2.5 text-right">SL Tháng 4 (m³)</th>
+                                                <th class="p-2.5 text-right">Tổng tiền T4</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="zv-active-rows" class="divide-y"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Bảng Bước 2B: Không có trong tổng DS KH tháng thứ 4 -> Khách hàng hủy -->
+                            <div id="zv-card-cancelled" class="bg-white rounded-xl border border-red-200 shadow-sm overflow-hidden flex flex-col">
+                                <div class="bg-red-50 px-4 py-3 border-b border-red-200 flex justify-between items-center">
+                                    <div>
+                                        <h4 class="text-sm font-bold text-red-900 flex items-center gap-1.5">
+                                            ❌ Khách hàng hủy (Không có trong tổng DS KH Tháng 4)
+                                            <span id="zv-cancelled-badge" class="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full ml-1">0</span>
+                                        </h4>
+                                        <p id="zv-cancelled-subtitle" class="text-[11px] text-red-700 mt-0.5">Có trong DS 3 tháng SL = 0 nhưng không có mặt trong tổng danh sách KH tháng thứ 4</p>
+                                    </div>
+                                </div>
+                                <div class="overflow-x-auto max-h-[480px]">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-red-50/60 text-slate-700 font-bold border-b sticky top-0 z-10">
+                                            <tr>
+                                                <th class="p-2.5">STT</th>
+                                                <th class="p-2.5">Mã KH</th>
+                                                <th class="p-2.5">Tên Khách Hàng</th>
+                                                <th class="p-2.5">ĐV</th>
+                                                <th class="p-2.5">Tuyến đọc</th>
+                                                <th class="p-2.5">Mục đích</th>
+                                                <th class="p-2.5 text-center">3 tháng trước</th>
+                                                <th class="p-2.5 text-right">Tiền kỳ T3</th>
+                                                <th class="p-2.5 text-center">Kết quả đối chiếu T4</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="zv-cancelled-rows" class="divide-y"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Placeholder -->
+                    <div id="zv-placeholder" class="text-center py-12 text-slate-400">
+                        <p class="text-4xl mb-3">🔎</p>
+                        <p class="text-sm"><strong>Bước 1:</strong> Chọn kỳ 3 tháng liên tiếp (VD: T6 - T8) để tìm DS KH có SL = 0.<br><strong>Bước 2:</strong> Chọn kỳ Tháng thứ 4 (VD: T9) để so sánh với Tổng danh sách KH tháng thứ 4.</p>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
@@ -1000,16 +1274,21 @@
             return isNaN(n) ? 0 : n;
         }
 
-        // Helper to format currency
+        // Shared Singleton Formatters (tránh khởi tạo lại nhiều lần trong vòng lặp)
+        const _vnNumFmt = new Intl.NumberFormat('vi-VN');
+        const _vnVndFmt = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
+        const _vnM3Fmt = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+
         function formatVND(value) {
-            const num = safeParseNum(value);
-            return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num);
+            return _vnVndFmt.format(safeParseNum(value));
         }
 
-        // Helper to format cubic meters
         function formatM3(value) {
-            const num = safeParseNum(value);
-            return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(num) + ' m³';
+            return _vnM3Fmt.format(safeParseNum(value)) + ' m³';
+        }
+
+        function formatNumber(value) {
+            return _vnNumFmt.format(safeParseNum(value));
         }
 
         // Run checking of connection on load
@@ -1042,7 +1321,7 @@
             };
         }
 
-        // Switch between Detail, Summary, Charts, Customer Change and Top Growth tabs
+        // Switch between Detail, Summary, Charts, Customer Change, Top Growth and Zero Volume tabs
         async function switchTab(tab) {
             currentTab = tab;
             
@@ -1051,26 +1330,31 @@
             const tabCharts = document.getElementById('tab-charts');
             const tabCustChange = document.getElementById('tab-custchange');
             const tabTopGrowth = document.getElementById('tab-topgrowth');
+            const tabZeroVol = document.getElementById('tab-zerovol');
             const groupbyContainer = document.getElementById('groupby-container');
             const panelTable = document.getElementById('panel-table');
             const panelCharts = document.getElementById('panel-charts');
             const panelCustChange = document.getElementById('panel-custchange');
             const panelTopGrowth = document.getElementById('panel-topgrowth');
+            const panelZeroVol = document.getElementById('panel-zerovol');
 
-            const activeClass = 'px-4 py-3 text-sm font-semibold border-b-2 border-blue-700 text-blue-700 transition focus:outline-none';
-            const inactiveClass = 'px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition focus:outline-none';
+            const activeClass = 'px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-blue-700 text-blue-700 transition focus:outline-none whitespace-nowrap';
+            const inactiveClass = 'px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition focus:outline-none whitespace-nowrap';
+            const inactiveZeroVolClass = 'px-3 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-amber-700 bg-amber-50/70 hover:bg-amber-100/80 rounded-t-lg transition focus:outline-none whitespace-nowrap';
             
             tabDetail.className = inactiveClass;
             tabSummary.className = inactiveClass;
             tabCharts.className = inactiveClass;
             tabCustChange.className = inactiveClass;
             if (tabTopGrowth) tabTopGrowth.className = inactiveClass;
+            if (tabZeroVol) tabZeroVol.className = inactiveZeroVolClass;
 
             // Hide all panels
             panelTable.classList.add('hidden');
             panelCharts.classList.add('hidden');
             panelCustChange.classList.add('hidden');
             if (panelTopGrowth) panelTopGrowth.classList.add('hidden');
+            if (panelZeroVol) panelZeroVol.classList.add('hidden');
             groupbyContainer.classList.add('hidden');
 
             if (tab === 'detail') {
@@ -1098,6 +1382,12 @@
                 if (panelTopGrowth) panelTopGrowth.classList.remove('hidden');
                 await populateTopGrowthSelectors();
                 return; // Don't call applyFilters for this tab
+            } else if (tab === 'zerovol') {
+                if (tabZeroVol) tabZeroVol.className = activeClass;
+                if (panelZeroVol) panelZeroVol.classList.remove('hidden');
+                await populateZeroVolSelectors();
+                await fetchZeroVolumeCheck();
+                return;
             }
             
             await applyFilters();
@@ -1357,6 +1647,14 @@
                 await fetchTopVolumeChanges();
                 return;
             }
+            if (currentTab === 'zerovol') {
+                await fetchZeroVolumeCheck();
+                return;
+            }
+            if (currentTab === 'custchange') {
+                await fetchCustomerChanges();
+                return;
+            }
 
             const dataRows = document.getElementById('data-rows');
             dataRows.innerHTML = `
@@ -1437,21 +1735,22 @@
                         return;
                     }
                     
+                    let rowsHtml = '';
                     records.forEach(row => {
-                        const tr = document.createElement('tr');
-                        tr.className = 'hover:bg-slate-50 transition-colors duration-150';
                         const thangStr = row.thang ? `Tháng ${row.thang < 10 ? '0' + row.thang : row.thang}${row.nam ? '/' + row.nam : ''}` : '';
-                        tr.innerHTML = `
-                            <td class="p-3 text-slate-600 font-semibold whitespace-nowrap text-xs bg-slate-50/50">${thangStr}</td>
-                            <td class="p-3 font-mono font-medium text-slate-700">${row.maKhachHang || ''}</td>
-                            <td class="p-3 font-semibold text-slate-900">${row.tenKhachHang || ''}</td>
-                            <td class="p-3 text-slate-600">${row.mucDich || ''}</td>
-                            <td class="p-3 text-right text-blue-700 font-medium">${new Intl.NumberFormat('vi-VN').format(row.tieuThu)}</td>
-                            <td class="p-3 text-right font-medium">${new Intl.NumberFormat('vi-VN').format(row.thanhTien)} đ</td>
-                            <td class="p-3 text-right font-semibold text-blue-900">${new Intl.NumberFormat('vi-VN').format(row.tongTien)} đ</td>
+                        rowsHtml += `
+                            <tr class="hover:bg-slate-50 transition-colors duration-150">
+                                <td class="p-3 text-slate-600 font-semibold whitespace-nowrap text-xs bg-slate-50/50">${thangStr}</td>
+                                <td class="p-3 font-mono font-medium text-slate-700">${row.maKhachHang || ''}</td>
+                                <td class="p-3 font-semibold text-slate-900">${row.tenKhachHang || ''}</td>
+                                <td class="p-3 text-slate-600">${row.mucDich || ''}</td>
+                                <td class="p-3 text-right text-blue-700 font-medium">${_vnNumFmt.format(row.tieuThu || 0)}</td>
+                                <td class="p-3 text-right font-medium">${_vnNumFmt.format(row.thanhTien || 0)} đ</td>
+                                <td class="p-3 text-right font-semibold text-blue-900">${_vnNumFmt.format(row.tongTien || 0)} đ</td>
+                            </tr>
                         `;
-                        dataRows.appendChild(tr);
                     });
+                    dataRows.innerHTML = rowsHtml;
                 } else if (currentTab === 'summary') {
                     // 2. Summary (Grouped) View Rendering
                     const groupByEl = document.getElementById('summary-groupby');
@@ -1540,9 +1839,12 @@
                         `;
                     }
                     
+                    let groupHtml = '';
+                    const fmtCount = v => _vnNumFmt.format(v || 0);
+                    const fmtVol = v => _vnNumFmt.format(v || 0);
+                    const fmtMoney = v => _vnNumFmt.format(v || 0) + ' đ';
+
                     groupedRecords.forEach(row => {
-                        const tr = document.createElement('tr');
-                        tr.className = 'hover:bg-slate-50 transition-colors duration-150';
                         let groupVal = row[groupByValue] !== undefined ? row[groupByValue] : '';
                         if (groupByValue === 'thang' && !isYoY && row.nam) {
                             groupVal = `Tháng ${row.thang}/${row.nam}`;
@@ -1550,15 +1852,17 @@
                             groupVal = `Tháng ${row[groupByValue]}`;
                         }
                         
-                        tr.innerHTML = `
-                            <td class="p-3 font-semibold text-slate-900 align-top">${groupVal}</td>
-                            <td class="p-3 text-right text-slate-700 font-medium align-top">${renderYoYCell(row.soKhachHang, row.soKhachHang_prev, v => new Intl.NumberFormat('vi-VN').format(v || 0))}</td>
-                            <td class="p-3 text-right text-blue-700 font-medium align-top">${renderYoYCell(row.tieuThu, row.tieuThu_prev, v => new Intl.NumberFormat('vi-VN').format(v || 0))}</td>
-                            <td class="p-3 text-right font-medium align-top">${renderYoYCell(row.thanhTien, row.thanhTien_prev, v => new Intl.NumberFormat('vi-VN').format(v || 0) + ' đ')}</td>
-                            <td class="p-3 text-right font-semibold text-blue-900 align-top">${renderYoYCell(row.tongTien, row.tongTien_prev, v => new Intl.NumberFormat('vi-VN').format(v || 0) + ' đ')}</td>
+                        groupHtml += `
+                            <tr class="hover:bg-slate-50 transition-colors duration-150">
+                                <td class="p-3 font-semibold text-slate-900 align-top">${groupVal}</td>
+                                <td class="p-3 text-right text-slate-700 font-medium align-top">${renderYoYCell(row.soKhachHang, row.soKhachHang_prev, fmtCount)}</td>
+                                <td class="p-3 text-right text-blue-700 font-medium align-top">${renderYoYCell(row.tieuThu, row.tieuThu_prev, fmtVol)}</td>
+                                <td class="p-3 text-right font-medium align-top">${renderYoYCell(row.thanhTien, row.thanhTien_prev, fmtMoney)}</td>
+                                <td class="p-3 text-right font-semibold text-blue-900 align-top">${renderYoYCell(row.tongTien, row.tongTien_prev, fmtMoney)}</td>
+                            </tr>
                         `;
-                        dataRows.appendChild(tr);
                     });
+                    dataRows.innerHTML = groupHtml;
                 } else if (currentTab === 'charts') {
                     // 3. Charts View Rendering
                     const groupByEl = document.getElementById('summary-groupby');
@@ -1686,35 +1990,42 @@
             try {
                 const data = await Promise.resolve(window.mockApiCustomerChanges({ namA, thangA, namB, thangB, donVi: donViFilter }));
 
+                // Extract counts safely with multiple fallbacks
+                const totalA = Number(data.totalA ?? data.countA ?? 0) || 0;
+                const totalB = Number(data.totalB ?? data.countB ?? 0) || 0;
+                const newCount = Number(data.newCount ?? (data.newCustomers ? data.newCustomers.length : 0)) || 0;
+                const reinstatedCount = Number(data.reinstatedCount ?? (data.reinstatedCustomers ? data.reinstatedCustomers.length : 0)) || 0;
+                const cancelledCount = Number(data.cancelledCount ?? (data.cancelledCustomers ? data.cancelledCustomers.length : 0)) || 0;
+
                 // Update KPI cards
-                document.getElementById('cc-totalA').innerText = new Intl.NumberFormat('vi-VN').format(data.totalA);
-                document.getElementById('cc-totalB').innerText = new Intl.NumberFormat('vi-VN').format(data.totalB);
-                document.getElementById('cc-newCount').innerText = new Intl.NumberFormat('vi-VN').format(data.newCount);
-                document.getElementById('cc-reinstatedCount').innerText = new Intl.NumberFormat('vi-VN').format(data.reinstatedCount);
-                document.getElementById('cc-cancelledCount').innerText = new Intl.NumberFormat('vi-VN').format(data.cancelledCount);
-                document.getElementById('cc-new-badge').innerText = data.newCount;
-                document.getElementById('cc-reinstated-badge').innerText = data.reinstatedCount;
-                document.getElementById('cc-cancelled-badge').innerText = data.cancelledCount;
+                document.getElementById('cc-totalA').innerText = _vnNumFmt.format(totalA);
+                document.getElementById('cc-totalB').innerText = _vnNumFmt.format(totalB);
+                document.getElementById('cc-newCount').innerText = _vnNumFmt.format(newCount);
+                document.getElementById('cc-reinstatedCount').innerText = _vnNumFmt.format(reinstatedCount);
+                document.getElementById('cc-cancelledCount').innerText = _vnNumFmt.format(cancelledCount);
+                document.getElementById('cc-new-badge').innerText = _vnNumFmt.format(newCount);
+                document.getElementById('cc-reinstated-badge').innerText = _vnNumFmt.format(reinstatedCount);
+                document.getElementById('cc-cancelled-badge').innerText = _vnNumFmt.format(cancelledCount);
 
                 // Helper to render a customer list table
                 function renderCustTable(tbodyId, customers, emptyMsg, hoverClass) {
                     const tbody = document.getElementById(tbodyId);
-                    if (customers.length === 0) {
+                    if (!customers || customers.length === 0) {
                         tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400 text-xs">${emptyMsg}</td></tr>`;
                     } else {
-                        tbody.innerHTML = '';
+                        let html = '';
                         customers.forEach((c, i) => {
-                            const tr = document.createElement('tr');
-                            tr.className = `${hoverClass} transition-colors duration-150`;
-                            tr.innerHTML = `
-                                <td class="p-2 text-xs text-slate-500">${i + 1}</td>
-                                <td class="p-2 text-xs font-mono font-semibold text-slate-800">${c.maKhachHang || ''}</td>
-                                <td class="p-2 text-xs font-medium text-slate-700">${c.tenKhachHang || ''}</td>
-                                <td class="p-2 text-xs text-slate-500">${c.donVi || ''}</td>
-                                <td class="p-2 text-xs font-medium text-right ${c.tieuThu > 0 ? 'text-blue-600' : 'text-slate-400'}">${new Intl.NumberFormat('vi-VN').format(c.tieuThu || 0)}</td>
+                            html += `
+                                <tr class="${hoverClass} transition-colors duration-150">
+                                    <td class="p-2 text-xs text-slate-500">${i + 1}</td>
+                                    <td class="p-2 text-xs font-mono font-semibold text-slate-800">${c.maKhachHang || ''}</td>
+                                    <td class="p-2 text-xs font-medium text-slate-700">${c.tenKhachHang || ''}</td>
+                                    <td class="p-2 text-xs text-slate-500">${c.donVi || ''}</td>
+                                    <td class="p-2 text-xs font-medium text-right ${c.tieuThu > 0 ? 'text-blue-600' : 'text-slate-400'}">${_vnNumFmt.format(c.tieuThu || 0)}</td>
+                                </tr>
                             `;
-                            tbody.appendChild(tr);
                         });
+                        tbody.innerHTML = html;
                     }
                 }
 
@@ -1855,10 +2166,15 @@
             try {
                 const data = await Promise.resolve(window.mockApiTopVolumeChanges(payload));
 
-                document.getElementById('tg-kpi-count').innerText = new Intl.NumberFormat('vi-VN').format(data.totalFound);
-                document.getElementById('tg-kpi-total-vol').innerText = formatM3(data.totalVolDiff);
-                document.getElementById('tg-kpi-avg-pct').innerText = data.avgPct.toFixed(1) + '%';
-                document.getElementById('tg-kpi-max-pct').innerText = data.maxPct.toFixed(1) + '%';
+                const totalFound = Number(data.totalFound) || 0;
+                const totalVolDiff = Number(data.totalVolDiff) || 0;
+                const avgPct = Number(data.avgPct) || 0;
+                const maxPct = Number(data.maxPct) || 0;
+
+                document.getElementById('tg-kpi-count').innerText = _vnNumFmt.format(totalFound);
+                document.getElementById('tg-kpi-total-vol').innerText = formatM3(totalVolDiff);
+                document.getElementById('tg-kpi-avg-pct').innerText = avgPct.toFixed(1) + '%';
+                document.getElementById('tg-kpi-max-pct').innerText = maxPct.toFixed(1) + '%';
 
                 if (data.records.length === 0) {
                     tbody.innerHTML = `
@@ -1871,13 +2187,10 @@
                     return;
                 }
 
-                tbody.innerHTML = '';
+                let rowsHtml = '';
+                const isInc = mode === 'increase';
                 data.records.forEach((r, idx) => {
-                    const tr = document.createElement('tr');
-                    tr.className = 'hover:bg-slate-50 transition-colors duration-150 text-xs';
-
-                    const isInc = mode === 'increase';
-                    const deltaStr = (r.delta > 0 ? '+' : '') + new Intl.NumberFormat('vi-VN').format(r.delta) + ' m³';
+                    const deltaStr = (r.delta > 0 ? '+' : '') + _vnNumFmt.format(r.delta || 0) + ' m³';
                     const deltaClass = r.delta > 0 ? 'text-emerald-600 font-bold' : (r.delta < 0 ? 'text-red-600 font-bold' : 'text-slate-600');
 
                     let pctBadge = '';
@@ -1889,23 +2202,402 @@
                         pctBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeColor}">${sign}${r.pct.toFixed(1)}%</span>`;
                     }
 
-                    tr.innerHTML = `
-                        <td class="p-3 text-slate-500 font-medium">${idx + 1}</td>
-                        <td class="p-3 font-mono font-bold text-slate-800">${r.maKhachHang || ''}</td>
-                        <td class="p-3 font-semibold text-slate-900">${r.tenKhachHang || ''}</td>
-                        <td class="p-3 text-slate-600">${r.donVi || ''}</td>
-                        <td class="p-3 text-slate-600">${r.mucDich || ''}</td>
-                        <td class="p-3 text-right font-medium text-slate-700">${new Intl.NumberFormat('vi-VN').format(r.slA)} m³</td>
-                        <td class="p-3 text-right font-medium text-blue-700">${new Intl.NumberFormat('vi-VN').format(r.slB)} m³</td>
-                        <td class="p-3 text-right ${deltaClass}">${deltaStr}</td>
-                        <td class="p-3 text-right">${pctBadge}</td>
+                    rowsHtml += `
+                        <tr class="hover:bg-slate-50 transition-colors duration-150 text-xs">
+                            <td class="p-3 text-slate-500 font-medium">${idx + 1}</td>
+                            <td class="p-3 font-mono font-bold text-slate-800">${r.maKhachHang || ''}</td>
+                            <td class="p-3 font-semibold text-slate-900">${r.tenKhachHang || ''}</td>
+                            <td class="p-3 text-slate-600">${r.donVi || ''}</td>
+                            <td class="p-3 text-slate-600">${r.mucDich || ''}</td>
+                            <td class="p-3 text-right font-medium text-slate-700">${_vnNumFmt.format(r.slA || 0)} m³</td>
+                            <td class="p-3 text-right font-medium text-blue-700">${_vnNumFmt.format(r.slB || 0)} m³</td>
+                            <td class="p-3 text-right ${deltaClass}">${deltaStr}</td>
+                            <td class="p-3 text-right">${pctBadge}</td>
+                        </tr>
                     `;
-                    tbody.appendChild(tr);
                 });
+                tbody.innerHTML = rowsHtml;
 
             } catch (err) {
                 console.error('Lỗi fetchTopVolumeChanges:', err);
                 tbody.innerHTML = '<tr><td colspan="9" class="p-8 text-center text-red-500 text-xs">Đã xảy ra lỗi khi tính toán số liệu.</td></tr>';
+            }
+        }
+
+        // ======= ZERO VOLUME 3 CONSECUTIVE MONTHS & MONTH 4 CHECK LOGIC =======
+        window.lastZeroVolResult = null;
+        let currentZeroVolViewMode = 'split'; // 'split' | 'active' | 'cancelled' | 'stillzero'
+
+        function shiftYearMonthJS(nam, thang, delta) {
+            const total = parseInt(nam) * 12 + (parseInt(thang) - 1) + parseInt(delta);
+            const y = Math.floor(total / 12);
+            const m = (total % 12) + 1;
+            return { nam: y, thang: m, label: `${m < 10 ? '0' + m : m}/${y}` };
+        }
+
+        function onChangeZeroVolStep1Period() {
+            const nam1 = parseInt((document.getElementById('zv-nam1') || {}).value) || 2026;
+            const thang1 = parseInt((document.getElementById('zv-thang1') || {}).value) || 6;
+            const p4Default = shiftYearMonthJS(nam1, thang1, 3);
+            const selNam4 = document.getElementById('zv-nam4');
+            const selThang4 = document.getElementById('zv-thang4');
+            if (selNam4 && selThang4) {
+                selNam4.value = p4Default.nam;
+                selThang4.value = p4Default.thang;
+            }
+            updateZeroVolPeriodPreview();
+        }
+
+        function updateZeroVolPeriodPreview() {
+            const nam1 = parseInt((document.getElementById('zv-nam1') || {}).value) || 2026;
+            const thang1 = parseInt((document.getElementById('zv-thang1') || {}).value) || 6;
+            const nam4 = parseInt((document.getElementById('zv-nam4') || {}).value) || 2026;
+            const thang4 = parseInt((document.getElementById('zv-thang4') || {}).value) || 9;
+
+            const p1 = shiftYearMonthJS(nam1, thang1, 0);
+            const p2 = shiftYearMonthJS(nam1, thang1, 1);
+            const p3 = shiftYearMonthJS(nam1, thang1, 2);
+            const p4 = shiftYearMonthJS(nam4, thang4, 0);
+
+            const step1Badge = document.getElementById('zv-step1-range-badge');
+            if (step1Badge) {
+                step1Badge.innerText = `${p1.label} - ${p3.label}`;
+            }
+            const step2Badge = document.getElementById('zv-step2-target-badge');
+            if (step2Badge) {
+                step2Badge.innerText = `Tháng ${p4.label}`;
+            }
+
+            const box = document.getElementById('zv-period-preview');
+            if (box) {
+                box.innerHTML = `
+                    <span class="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-semibold">
+                        1️⃣ Bước 1 (3 tháng SL=0): <strong>${p1.label} · ${p2.label} · ${p3.label}</strong>
+                    </span>
+                    <span class="text-blue-600 font-bold">➔ So sánh với ➔</span>
+                    <span class="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-300 text-blue-800 font-bold">
+                        2️⃣ Bước 2 (Tổng DS KH Tháng thứ 4): <strong>${p4.label}</strong>
+                    </span>
+                `;
+            }
+        }
+
+        async function populateZeroVolSelectors() {
+            try {
+                const data = await Promise.resolve(window.mockApiFilters({ donVi: [], maTuyenDoc: [], maPhamVi: [], mucDich: [], maDoiTuongGia: [], nam: [], thang: [] }));
+                const years = data.nam || [2026, 2025];
+                const selNam1 = document.getElementById('zv-nam1');
+                const selThang1 = document.getElementById('zv-thang1');
+                const selNam4 = document.getElementById('zv-nam4');
+                const selThang4 = document.getElementById('zv-thang4');
+
+                const yHtml = years.map(y => `<option value="${y}">Năm ${y}</option>`).join('');
+                let mOpts = '';
+                for (let m = 1; m <= 12; m++) {
+                    mOpts += `<option value="${m}">Tháng ${m < 10 ? '0' + m : m}</option>`;
+                }
+
+                if (selNam1 && selNam1.options.length === 0) selNam1.innerHTML = yHtml;
+                if (selThang1 && selThang1.options.length === 0) selThang1.innerHTML = mOpts;
+                if (selNam4 && selNam4.options.length === 0) selNam4.innerHTML = yHtml;
+                if (selThang4 && selThang4.options.length === 0) {
+                    selThang4.innerHTML = mOpts;
+
+                    // Chọn mặc định tháng lớn nhất có trong năm mới nhất làm Tháng thứ 4, và lùi 3 tháng cho Bước 1
+                    const latestYear = years[0] || 2026;
+                    const yFilters = await Promise.resolve(window.mockApiFilters({ nam: [latestYear] }));
+                    const yMonths = (yFilters && yFilters.thang && yFilters.thang.length) ? yFilters.thang : (data.thang || [9]);
+                    const maxMonth = Math.max(...yMonths.map(Number)) || 9;
+                    const p1Init = shiftYearMonthJS(latestYear, maxMonth, -3);
+
+                    if (selNam1) selNam1.value = p1Init.nam;
+                    if (selThang1) selThang1.value = p1Init.thang;
+                    selNam4.value = latestYear;
+                    selThang4.value = maxMonth;
+                }
+                updateZeroVolPeriodPreview();
+            } catch (err) {
+                console.error('Lỗi populateZeroVolSelectors:', err);
+            }
+        }
+
+        function setZeroVolViewMode(mode) {
+            currentZeroVolViewMode = mode;
+            const gridContainer = document.getElementById('zv-grid-container');
+            const cardStep1 = document.getElementById('zv-card-step1');
+            const cardActive = document.getElementById('zv-card-active');
+            const cardCancelled = document.getElementById('zv-card-cancelled');
+
+            const btnStep1 = document.getElementById('zv-btn-mode-step1');
+            const btnSplit = document.getElementById('zv-btn-mode-split');
+            const btnActive = document.getElementById('zv-btn-mode-active');
+            const btnCancelled = document.getElementById('zv-btn-mode-cancelled');
+
+            const inactiveCls = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 transition';
+            if (btnStep1) btnStep1.className = mode === 'step1' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-600 text-white shadow-sm transition' : inactiveCls;
+            if (btnSplit) btnSplit.className = mode === 'split' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-700 text-white shadow-sm transition' : inactiveCls;
+            if (btnActive) btnActive.className = mode === 'active' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white shadow-sm transition' : inactiveCls;
+            if (btnCancelled) btnCancelled.className = mode === 'cancelled' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-red-600 text-white shadow-sm transition' : inactiveCls;
+
+            if (!gridContainer || !cardActive || !cardCancelled) return;
+
+            if (cardStep1) cardStep1.classList.add('hidden');
+            gridContainer.classList.add('hidden');
+            cardActive.classList.add('hidden');
+            cardCancelled.classList.add('hidden');
+
+            if (mode === 'step1') {
+                if (cardStep1) cardStep1.classList.remove('hidden');
+            } else if (mode === 'split') {
+                gridContainer.classList.remove('hidden');
+                gridContainer.className = 'grid grid-cols-1 lg:grid-cols-2 gap-6';
+                cardActive.classList.remove('hidden');
+                cardCancelled.classList.remove('hidden');
+            } else if (mode === 'active') {
+                gridContainer.classList.remove('hidden');
+                gridContainer.className = 'grid grid-cols-1 gap-6';
+                cardActive.classList.remove('hidden');
+            } else if (mode === 'cancelled') {
+                gridContainer.classList.remove('hidden');
+                gridContainer.className = 'grid grid-cols-1 gap-6';
+                cardCancelled.classList.remove('hidden');
+            }
+        }
+
+        function clearZeroVolSearch() {
+            const inp = document.getElementById('zv-search-input');
+            if (inp) inp.value = '';
+            filterZeroVolTablesClient();
+        }
+
+        function filterZeroVolTablesClient() {
+            if (!window.lastZeroVolResult) return;
+            renderZeroVolTables(window.lastZeroVolResult);
+        }
+
+        function renderZeroVolTables(data) {
+            const term = ((document.getElementById('zv-search-input') || {}).value || '').trim().toLowerCase();
+            const p = data.periods || [
+                { label: 'T1' }, { label: 'T2' }, { label: 'T3' }, { label: 'T4' }
+            ];
+            const label3m = `${p[0].label} - ${p[2].label}`;
+            const label3mFull = `${p[0].label} · ${p[1].label} · ${p[2].label}`;
+
+            const filterList = (list) => {
+                if (!term) return list || [];
+                return (list || []).filter(r =>
+                    (r.maKhachHang && r.maKhachHang.toLowerCase().includes(term)) ||
+                    (r.tenKhachHang && r.tenKhachHang.toLowerCase().includes(term)) ||
+                    (r.donVi && r.donVi.toLowerCase().includes(term)) ||
+                    (r.maTuyenDoc && r.maTuyenDoc.toLowerCase().includes(term))
+                );
+            };
+
+            const zero3mList = filterList(data.zero3mCustomers || [...(data.activeM4Customers || []), ...(data.cancelledM4Customers || [])]);
+            const activeList = filterList(data.activeM4Customers);
+            const cancelledList = filterList(data.cancelledM4Customers);
+
+            let activeVol = 0, activeTongTien = 0, gtZero = 0, eqZero = 0;
+            activeList.forEach(x => {
+                const sl = Number(x.tieuThu) || 0;
+                activeVol += sl;
+                activeTongTien += Number(x.tongTien) || 0;
+                if (sl > 0) gtZero++;
+                else eqZero++;
+            });
+
+            const total3m = zero3mList.length;
+            const totalM4All = Number(data.totalM4AllCustomers) || 0;
+
+            // Update KPI & Badges
+            document.getElementById('zv-kpi-total3m').innerText = _vnNumFmt.format(total3m);
+            document.getElementById('zv-kpi-sub-3m').innerText = `Từ ${p[0].label} đến ${p[2].label} đều SL = 0`;
+            const kpiM4AllEl = document.getElementById('zv-kpi-totalm4all');
+            if (kpiM4AllEl) kpiM4AllEl.innerText = _vnNumFmt.format(totalM4All);
+            const kpiSubM4AllEl = document.getElementById('zv-kpi-sub-m4all');
+            if (kpiSubM4AllEl) kpiSubM4AllEl.innerText = `Tổng DS KH kỳ ${p[3].label}`;
+
+            document.getElementById('zv-kpi-active').innerText = _vnNumFmt.format(activeList.length);
+            const activeSubEl = document.getElementById('zv-kpi-active-sub');
+            if (activeSubEl) {
+                activeSubEl.innerText = `Có trong DS ${p[3].label} (SL>0: ${_vnNumFmt.format(gtZero)} · SL=0: ${_vnNumFmt.format(eqZero)})`;
+            }
+            document.getElementById('zv-kpi-active-vol').innerText = formatM3(activeVol);
+            document.getElementById('zv-kpi-active-money').innerText = `Tổng tiền: ${formatVND(activeTongTien)}`;
+            document.getElementById('zv-kpi-cancelled').innerText = _vnNumFmt.format(cancelledList.length);
+
+            const step1Badge = document.getElementById('zv-step1-badge');
+            if (step1Badge) step1Badge.innerText = _vnNumFmt.format(total3m);
+            const step1Sub = document.getElementById('zv-step1-subtitle');
+            if (step1Sub) step1Sub.innerText = `Danh sách KH có sản lượng = 0 liên tiếp 3 tháng (${label3mFull}) trước khi so sánh với tổng DS KH tháng ${p[3].label}`;
+
+            document.getElementById('zv-active-badge').innerText = _vnNumFmt.format(activeList.length);
+            document.getElementById('zv-cancelled-badge').innerText = _vnNumFmt.format(cancelledList.length);
+
+            const tabStep1 = document.getElementById('zv-tab-count-step1');
+            if (tabStep1) tabStep1.innerText = _vnNumFmt.format(total3m);
+            document.getElementById('zv-tab-count-active').innerText = _vnNumFmt.format(activeList.length);
+            document.getElementById('zv-tab-count-cancelled').innerText = _vnNumFmt.format(cancelledList.length);
+
+            const sumText = document.getElementById('zv-filter-summary-text');
+            if (sumText) {
+                sumText.innerText = `So sánh DS SL=0 (${label3m}: ${_vnNumFmt.format(total3m)} KH) với Tổng DS KH Tháng ${p[3].label} (${_vnNumFmt.format(totalM4All)} KH) ➔ Có phát sinh: ${_vnNumFmt.format(activeList.length)} · KH hủy: ${_vnNumFmt.format(cancelledList.length)}`;
+            }
+
+            const MAX_DOM_ROWS = 500;
+
+            // Render Bảng Bước 1 (DS KH có SL = 0 liên tiếp 3 tháng)
+            const tbodyStep1 = document.getElementById('zv-step1-rows');
+            if (tbodyStep1) {
+                if (zero3mList.length === 0) {
+                    tbodyStep1.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-slate-400 text-xs">Không có khách hàng nào có sản lượng = 0 trong 3 tháng liên tiếp (${label3mFull}).</td></tr>`;
+                } else {
+                    const sliceS1 = zero3mList.slice(0, MAX_DOM_ROWS);
+                    let htmlS1 = '';
+                    sliceS1.forEach((r, idx) => {
+                        const present = r.presentInM4 !== undefined ? r.presentInM4 : (r.slT4 !== null && r.slT4 !== undefined);
+                        const statusBadge = present
+                            ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px]">✅ Có trong DS ${p[3].label} (SL: ${_vnNumFmt.format(Number(r.tieuThu) || 0)} m³)</span>`
+                            : `<span class="px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-bold text-[10px]">❌ Không có trong DS ${p[3].label} (Hủy)</span>`;
+                        htmlS1 += `
+                            <tr class="hover:bg-amber-50/50 transition-colors duration-100">
+                                <td class="p-2.5 text-slate-500">${idx + 1}</td>
+                                <td class="p-2.5 font-mono font-bold text-slate-800">${r.maKhachHang || ''}</td>
+                                <td class="p-2.5 font-semibold text-slate-900">${r.tenKhachHang || ''}</td>
+                                <td class="p-2.5 text-slate-600">${r.donVi || ''}</td>
+                                <td class="p-2.5 font-mono text-slate-600">${r.maTuyenDoc || ''}</td>
+                                <td class="p-2.5 text-slate-600">${r.mucDich || ''}</td>
+                                <td class="p-2.5 text-center"><span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[10px] font-bold">0 · 0 · 0</span></td>
+                                <td class="p-2.5 text-right text-slate-600">${_vnNumFmt.format(r.tongTienT3 || 0)} đ</td>
+                                <td class="p-2.5 text-center">${statusBadge}</td>
+                            </tr>
+                        `;
+                    });
+                    if (zero3mList.length > MAX_DOM_ROWS) {
+                        htmlS1 += `<tr><td colspan="9" class="p-3 text-center bg-amber-50/40 text-amber-800 text-xs font-medium">Đang hiển thị ${MAX_DOM_ROWS} / ${_vnNumFmt.format(zero3mList.length)} khách hàng. Nhấn <strong>"Xuất báo cáo Excel"</strong> để tải đầy đủ 100% danh sách.</td></tr>`;
+                    }
+                    tbodyStep1.innerHTML = htmlS1;
+                }
+            }
+
+            // Render Active M4 Table (Giới hạn render DOM 500 dòng để mượt, xuất Excel vẫn lấy 100%)
+            const tbodyActive = document.getElementById('zv-active-rows');
+            if (activeList.length === 0) {
+                tbodyActive.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-slate-400 text-xs">Không có khách hàng nào có mặt trong tổng danh sách KH kỳ ${p[3].label}.</td></tr>`;
+            } else {
+                const sliceA = activeList.slice(0, MAX_DOM_ROWS);
+                let htmlA = '';
+                sliceA.forEach((r, idx) => {
+                    const sl = Number(r.tieuThu) || 0;
+                    const slClass = sl > 0 ? 'font-bold text-emerald-700' : 'font-semibold text-slate-600';
+                    htmlA += `
+                        <tr class="hover:bg-emerald-50/50 transition-colors duration-100">
+                            <td class="p-2.5 text-slate-500">${idx + 1}</td>
+                            <td class="p-2.5 font-mono font-bold text-slate-800">${r.maKhachHang || ''}</td>
+                            <td class="p-2.5 font-semibold text-slate-900">${r.tenKhachHang || ''}</td>
+                            <td class="p-2.5 text-slate-600">${r.donVi || ''}</td>
+                            <td class="p-2.5 font-mono text-slate-600">${r.maTuyenDoc || ''}</td>
+                            <td class="p-2.5 text-slate-600">${r.mucDich || ''}</td>
+                            <td class="p-2.5 text-center"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">0 · 0 · 0</span></td>
+                            <td class="p-2.5 text-right ${slClass}">${_vnNumFmt.format(sl)} m³</td>
+                            <td class="p-2.5 text-right font-semibold text-blue-900">${_vnNumFmt.format(r.tongTien || 0)} đ</td>
+                        </tr>
+                    `;
+                });
+                if (activeList.length > MAX_DOM_ROWS) {
+                    htmlA += `<tr><td colspan="9" class="p-3 text-center bg-emerald-50/40 text-emerald-800 text-xs font-medium">Đang hiển thị ${MAX_DOM_ROWS} / ${_vnNumFmt.format(activeList.length)} khách hàng. Nhấn <strong>"Xuất báo cáo Excel"</strong> để tải đầy đủ 100% danh sách.</td></tr>`;
+                }
+                tbodyActive.innerHTML = htmlA;
+            }
+
+            // Render Cancelled M4 Table
+            const tbodyCancelled = document.getElementById('zv-cancelled-rows');
+            if (cancelledList.length === 0) {
+                tbodyCancelled.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-slate-400 text-xs">Không có khách hàng nào bị hủy khi so sánh với tổng danh sách KH kỳ ${p[3].label}.</td></tr>`;
+            } else {
+                const sliceC = cancelledList.slice(0, MAX_DOM_ROWS);
+                let htmlC = '';
+                sliceC.forEach((r, idx) => {
+                    htmlC += `
+                        <tr class="hover:bg-red-50/50 transition-colors duration-100">
+                            <td class="p-2.5 text-slate-500">${idx + 1}</td>
+                            <td class="p-2.5 font-mono font-bold text-slate-800">${r.maKhachHang || ''}</td>
+                            <td class="p-2.5 font-semibold text-slate-900">${r.tenKhachHang || ''}</td>
+                            <td class="p-2.5 text-slate-600">${r.donVi || ''}</td>
+                            <td class="p-2.5 font-mono text-slate-600">${r.maTuyenDoc || ''}</td>
+                            <td class="p-2.5 text-slate-600">${r.mucDich || ''}</td>
+                            <td class="p-2.5 text-center"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">0 · 0 · 0</span></td>
+                            <td class="p-2.5 text-right text-slate-600">${_vnNumFmt.format(r.tongTienT3 || 0)} đ</td>
+                            <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-bold text-[10px]">❌ Không có trong DS ${p[3].label}</span></td>
+                        </tr>
+                    `;
+                });
+                if (cancelledList.length > MAX_DOM_ROWS) {
+                    htmlC += `<tr><td colspan="9" class="p-3 text-center bg-red-50/40 text-red-800 text-xs font-medium">Đang hiển thị ${MAX_DOM_ROWS} / ${_vnNumFmt.format(cancelledList.length)} khách hàng. Nhấn <strong>"Xuất báo cáo Excel"</strong> để tải đầy đủ.</td></tr>`;
+                }
+                tbodyCancelled.innerHTML = htmlC;
+            }
+        }
+
+        async function fetchZeroVolStep1() {
+            await fetchZeroVolumeCheck('step1');
+        }
+
+        async function fetchZeroVolumeCheck(targetViewMode = 'split') {
+            const nam1 = parseInt((document.getElementById('zv-nam1') || {}).value) || 2026;
+            const thang1 = parseInt((document.getElementById('zv-thang1') || {}).value) || 6;
+            const nam4 = parseInt((document.getElementById('zv-nam4') || {}).value) || 2026;
+            const thang4 = parseInt((document.getElementById('zv-thang4') || {}).value) || 9;
+            const minVolume = safeParseNum((document.getElementById('zv-minVolume') || {}).value);
+
+            updateZeroVolPeriodPreview();
+
+            const payload = {
+                nam1,
+                thang1,
+                nam4,
+                thang4,
+                minVolume,
+                donVi: [...activeFilters.donVi],
+                maTuyenDoc: [...activeFilters.maTuyenDoc],
+                maPhamVi: [...activeFilters.maPhamVi],
+                mucDich: [...activeFilters.mucDich],
+                maDoiTuongGia: [...activeFilters.maDoiTuongGia]
+            };
+
+            document.getElementById('zv-placeholder').classList.add('hidden');
+            document.getElementById('zv-kpi').classList.remove('hidden');
+            document.getElementById('zv-kpi').style.display = 'grid';
+            document.getElementById('zv-view-toolbar').classList.remove('hidden');
+            document.getElementById('zv-results').classList.remove('hidden');
+
+            setZeroVolViewMode(targetViewMode);
+
+            const tbodyS1 = document.getElementById('zv-step1-rows');
+            if (tbodyS1) tbodyS1.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">Đang tìm danh sách KH có sản lượng = 0 trong 3 tháng liên tiếp...</td></tr>';
+            document.getElementById('zv-active-rows').innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">Đang so sánh với tổng danh sách KH tháng thứ 4...</td></tr>';
+            document.getElementById('zv-cancelled-rows').innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">Đang so sánh với tổng danh sách KH tháng thứ 4...</td></tr>';
+
+            try {
+                const data = await Promise.resolve(window.mockApiZeroVolumeCheck(payload));
+                window.lastZeroVolResult = data;
+
+                const warnEl = document.getElementById('zv-missing-warning');
+                if (warnEl) {
+                    if (data.missingPeriods && data.missingPeriods.length > 0) {
+                        warnEl.innerHTML = `⚠️ <strong>Lưu ý:</strong> Cơ sở dữ liệu hiện chưa có dữ liệu của kỳ: <strong>${data.missingPeriods.join(', ')}</strong>. Vui lòng chọn các kỳ đã được nạp dữ liệu.`;
+                        warnEl.classList.remove('hidden');
+                    } else {
+                        warnEl.classList.add('hidden');
+                    }
+                }
+
+                renderZeroVolTables(data);
+            } catch (err) {
+                console.error('Lỗi fetchZeroVolumeCheck:', err);
+                if (tbodyS1) tbodyS1.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-red-500 text-xs">Đã xảy ra lỗi khi truy vấn dữ liệu.</td></tr>';
+                document.getElementById('zv-active-rows').innerHTML = '<tr><td colspan="9" class="p-6 text-center text-red-500 text-xs">Đã xảy ra lỗi khi truy vấn dữ liệu.</td></tr>';
+                document.getElementById('zv-cancelled-rows').innerHTML = '<tr><td colspan="9" class="p-6 text-center text-red-500 text-xs">Đã xảy ra lỗi khi truy vấn dữ liệu.</td></tr>';
             }
         }
 
@@ -1918,7 +2610,22 @@
         }
 
         // Search and pagination logic
+        let detailSearchDebounceTimer = null;
+
+        function handleDetailSearchInput() {
+            clearTimeout(detailSearchDebounceTimer);
+            detailSearchDebounceTimer = setTimeout(() => {
+                const val = document.getElementById('detail-search-input').value.trim();
+                if (val !== currentDetailSearchTerm) {
+                    currentDetailSearchTerm = val;
+                    currentDetailPage = 1;
+                    applyFilters();
+                }
+            }, 350);
+        }
+
         function triggerDetailSearch() {
+            clearTimeout(detailSearchDebounceTimer);
             const val = document.getElementById('detail-search-input').value.trim();
             currentDetailSearchTerm = val;
             currentDetailPage = 1;
@@ -1926,6 +2633,7 @@
         }
 
         function clearDetailSearch() {
+            clearTimeout(detailSearchDebounceTimer);
             document.getElementById('detail-search-input').value = '';
             currentDetailSearchTerm = '';
             currentDetailPage = 1;

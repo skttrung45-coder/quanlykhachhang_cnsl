@@ -554,5 +554,241 @@ window.staticEngine = {
             maxPct,
             records: sliced
         };
+    },
+
+    async zeroVolumeCheck(payload) {
+        const shiftYM = (y, m, delta) => {
+            const total = y * 12 + (m - 1) + delta;
+            return {
+                nam: Math.floor(total / 12),
+                thang: (total % 12) + 1
+            };
+        };
+
+        let p1, p2, p3, p4;
+        if (payload.nam1 && payload.thang1) {
+            const nam1 = Number(payload.nam1);
+            const thang1 = Number(payload.thang1);
+            p1 = { nam: nam1, thang: thang1 };
+            p2 = shiftYM(nam1, thang1, 1);
+            p3 = shiftYM(nam1, thang1, 2);
+            if (payload.nam4 && payload.thang4) {
+                p4 = { nam: Number(payload.nam4), thang: Number(payload.thang4) };
+            } else {
+                p4 = shiftYM(nam1, thang1, 3);
+            }
+        } else {
+            const nam4 = Number(payload.nam || payload.nam4) || 2026;
+            const thang4 = Number(payload.thang || payload.thang4) || 9;
+            p1 = shiftYM(nam4, thang4, -3);
+            p2 = shiftYM(nam4, thang4, -2);
+            p3 = shiftYM(nam4, thang4, -1);
+            p4 = { nam: nam4, thang: thang4 };
+        }
+
+        const minVol = Number(payload.minVolume) || 0;
+        const searchTerm = (payload.searchTerm || '').trim().toLowerCase();
+
+        const periods = [p1, p2, p3, p4].map(p => ({
+            nam: p.nam,
+            thang: p.thang,
+            label: `${String(p.thang).padStart(2, '0')}/${p.nam}`
+        }));
+
+        const donVi = payload.donVi && payload.donVi.length ? new Set(payload.donVi.map(d => String(d).trim().toUpperCase())) : null;
+        const maTuyenDoc = payload.maTuyenDoc && payload.maTuyenDoc.length ? new Set(payload.maTuyenDoc) : null;
+        const maPhamVi = payload.maPhamVi && payload.maPhamVi.length ? new Set(payload.maPhamVi) : null;
+        const mucDich = payload.mucDich && payload.mucDich.length ? new Set(payload.mucDich) : null;
+        const maDoiTuongGia = payload.maDoiTuongGia && payload.maDoiTuongGia.length ? new Set(payload.maDoiTuongGia) : null;
+
+        const checkFilter = (r) => {
+            if (donVi && !donVi.has(String(r.donVi || '').trim().toUpperCase())) return false;
+            if (maTuyenDoc && !maTuyenDoc.has(r.maTuyenDoc)) return false;
+            if (maPhamVi && !maPhamVi.has(r.maPhamVi)) return false;
+            if (mucDich && !mucDich.has(r.mucDich)) return false;
+            if (maDoiTuongGia && !maDoiTuongGia.has(r.maDoiTuongGia)) return false;
+            return true;
+        };
+
+        const [ch1, ch2, ch3, ch4] = await Promise.all([
+            this.loadChunk(p1.nam, p1.thang),
+            this.loadChunk(p2.nam, p2.thang),
+            this.loadChunk(p3.nam, p3.thang),
+            this.loadChunk(p4.nam, p4.thang)
+        ]);
+
+        const missingPeriods = [];
+        [ch1, ch2, ch3, ch4].forEach((ch, idx) => {
+            if (!ch || !ch.objects || ch.objects.length === 0) {
+                missingPeriods.push(periods[idx].label);
+            }
+        });
+
+        const buildZeroSet = (ch) => {
+            const sumMap = new Map();
+            if (ch && ch.objects) {
+                ch.objects.forEach(r => {
+                    if (!r.maKhachHang || !checkFilter(r)) return;
+                    const prev = sumMap.get(r.maKhachHang) || 0;
+                    sumMap.set(r.maKhachHang, prev + (Number(r.tieuThu) || 0));
+                });
+            }
+            const zeroSet = new Set();
+            sumMap.forEach((sl, code) => {
+                if (sl <= 0) zeroSet.add(code);
+            });
+            return zeroSet;
+        };
+
+        const zeroM1 = buildZeroSet(ch1);
+        const zeroM2 = buildZeroSet(ch2);
+
+        // Bước 1: Tìm danh sách KH có sản lượng = 0 liên tiếp 3 tháng (T1, T2, T3)
+        const mapM3 = new Map();
+        if (ch3 && ch3.objects) {
+            ch3.objects.forEach(r => {
+                const code = r.maKhachHang;
+                if (!code || !zeroM1.has(code) || !zeroM2.has(code) || !checkFilter(r)) return;
+                if (!mapM3.has(code)) {
+                    mapM3.set(code, {
+                        maKhachHang: code,
+                        tenKhachHang: r.tenKhachHang || '',
+                        donVi: String(r.donVi || '').trim().toUpperCase(),
+                        maTuyenDoc: r.maTuyenDoc || '',
+                        maPhamVi: r.maPhamVi || '',
+                        mucDich: r.mucDich || '',
+                        maDoiTuongGia: r.maDoiTuongGia || '',
+                        tieuThuT3: 0,
+                        phiDuyTriT3: 0,
+                        tongTienT3: 0
+                    });
+                }
+                const item = mapM3.get(code);
+                item.tieuThuT3 += Number(r.tieuThu) || 0;
+                item.phiDuyTriT3 += Number(r.phiDuyTriDauNoi) || 0;
+                item.tongTienT3 += Number(r.tongTien) || 0;
+            });
+        }
+
+        // Loại bỏ những KH có tổng sản lượng M3 > 0
+        mapM3.forEach((val, code) => {
+            if (val.tieuThuT3 > 0) mapM3.delete(code);
+        });
+
+        // Bước 2: Đếm tổng danh sách KH tháng thứ 4 và gom dữ liệu KH tháng 4 để so sánh với danh sách Bước 1
+        const allM4Codes = new Set();
+        const mapM4 = new Map();
+        if (ch4 && ch4.objects) {
+            ch4.objects.forEach(r => {
+                const code = r.maKhachHang;
+                if (!code) return;
+                if (checkFilter(r)) {
+                    allM4Codes.add(code);
+                }
+                if (!mapM3.has(code)) return;
+                if (!mapM4.has(code)) {
+                    mapM4.set(code, {
+                        tenKhachHang: r.tenKhachHang || '',
+                        donVi: String(r.donVi || '').trim().toUpperCase(),
+                        maTuyenDoc: r.maTuyenDoc || '',
+                        maPhamVi: r.maPhamVi || '',
+                        mucDich: r.mucDich || '',
+                        maDoiTuongGia: r.maDoiTuongGia || '',
+                        tieuThu: 0,
+                        thanhTien: 0,
+                        tongTien: 0
+                    });
+                }
+                const item = mapM4.get(code);
+                item.tieuThu += Number(r.tieuThu) || 0;
+                item.thanhTien += Number(r.thanhTien) || 0;
+                item.tongTien += Number(r.tongTien) || 0;
+            });
+        }
+
+        const zero3mList = [];
+        const activeM4 = [];
+        const cancelledM4 = [];
+        let activeGtZeroCount = 0;
+        let activeEqZeroCount = 0;
+
+        mapM3.forEach((m3, code) => {
+            const m4 = mapM4.get(code);
+            const tenKH = (m4 && m4.tenKhachHang) || m3.tenKhachHang || '';
+            if (searchTerm) {
+                if (!code.toLowerCase().includes(searchTerm) && !tenKH.toLowerCase().includes(searchTerm)) {
+                    return;
+                }
+            }
+
+            const present = !!m4;
+            const slM4 = present ? m4.tieuThu : 0;
+            const ttM4 = present ? m4.thanhTien : 0;
+            const tongM4 = present ? m4.tongTien : 0;
+
+            const item = {
+                maKhachHang: code,
+                tenKhachHang: tenKH,
+                donVi: (m4 && m4.donVi) || m3.donVi || '',
+                maTuyenDoc: (m4 && m4.maTuyenDoc) || m3.maTuyenDoc || '',
+                maPhamVi: (m4 && m4.maPhamVi) || m3.maPhamVi || '',
+                mucDich: (m4 && m4.mucDich) || m3.mucDich || '',
+                maDoiTuongGia: (m4 && m4.maDoiTuongGia) || m3.maDoiTuongGia || '',
+                slT1: 0,
+                slT2: 0,
+                slT3: 0,
+                slT4: present ? slM4 : null,
+                tieuThu: slM4,
+                thanhTien: ttM4,
+                tongTien: tongM4,
+                phiDuyTriT3: m3.phiDuyTriT3,
+                tongTienT3: m3.tongTienT3,
+                presentInM4: present,
+                trangThaiM4: !present
+                    ? 'Khách hàng hủy (Không có trong DS T4)'
+                    : (slM4 > 0 ? 'Có trong DS T4 - Có phát sinh (SL > 0)' : 'Có trong DS T4 - Có phát sinh (SL = 0)')
+            };
+
+            zero3mList.push(item);
+
+            if (!present) {
+                cancelledM4.push(item);
+            } else {
+                // Có mặt trong tổng danh sách khách hàng tháng thứ 4 -> tính là có phát sinh sản lượng dù SL = 0
+                if (slM4 >= minVol) {
+                    activeM4.push(item);
+                    if (slM4 > 0) activeGtZeroCount++;
+                    else activeEqZeroCount++;
+                }
+            }
+        });
+
+        zero3mList.sort((a, b) => String(a.donVi).localeCompare(String(b.donVi), 'vi') || String(a.maTuyenDoc).localeCompare(String(b.maTuyenDoc)) || String(a.maKhachHang).localeCompare(String(b.maKhachHang)));
+        activeM4.sort((a, b) => (b.tieuThu - a.tieuThu) || String(a.donVi).localeCompare(String(b.donVi), 'vi') || String(a.maKhachHang).localeCompare(String(b.maKhachHang)));
+        cancelledM4.sort((a, b) => String(a.donVi).localeCompare(String(b.donVi), 'vi') || String(a.maTuyenDoc).localeCompare(String(b.maTuyenDoc)) || String(a.maKhachHang).localeCompare(String(b.maKhachHang)));
+
+        let activeM4TotalVol = 0, activeM4TotalThanhTien = 0, activeM4TotalTongTien = 0;
+        activeM4.forEach(x => {
+            activeM4TotalVol += x.tieuThu;
+            activeM4TotalThanhTien += x.thanhTien;
+            activeM4TotalTongTien += x.tongTien;
+        });
+
+        return {
+            periods,
+            missingPeriods,
+            total3mZero: zero3mList.length,
+            totalM4AllCustomers: allM4Codes.size,
+            activeM4Count: activeM4.length,
+            activeGtZeroCount,
+            activeEqZeroCount,
+            activeM4TotalVol,
+            activeM4TotalThanhTien,
+            activeM4TotalTongTien,
+            cancelledM4Count: cancelledM4.length,
+            zero3mCustomers: zero3mList,
+            activeM4Customers: activeM4,
+            cancelledM4Customers: cancelledM4
+        };
     }
 };

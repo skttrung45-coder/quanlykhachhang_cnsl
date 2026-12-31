@@ -25,14 +25,20 @@ def build_github_pages():
         return
 
     os.makedirs(CHUNKS_DIR, exist_ok=True)
+    import build_db
     conn = sqlite3.connect(DB_PATH)
+    print("[*] Đang kiểm tra và đồng bộ các file Excel từ thư mục input...")
+    build_db.sync_input_folder(conn)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
 
     # 1. Trích xuất Filter Options
     print("[1/4] Đang trích xuất danh sách bộ lọc...")
     def get_distinct(field, order="ASC"):
-        c.execute(f"SELECT DISTINCT {field} FROM water_data WHERE {field} IS NOT NULL AND {field} != '' ORDER BY {field} {order}")
+        if field == 'donVi':
+            c.execute(f"SELECT DISTINCT UPPER(TRIM(donVi)) FROM water_cube WHERE donVi IS NOT NULL AND donVi != '' ORDER BY UPPER(TRIM(donVi)) {order}")
+        else:
+            c.execute(f"SELECT DISTINCT {field} FROM water_cube WHERE {field} IS NOT NULL AND {field} != '' ORDER BY {field} {order}")
         return [r[0] for r in c.fetchall()]
 
     filters = {
@@ -63,20 +69,14 @@ def build_github_pages():
     ''')
     monthly_kpis = [dict(r) for r in c.fetchall()]
 
-    # 3. Trích xuất ma trận tổng hợp theo các chiều (Pre-aggregated Cube)
-    print("[3/4] Đang tính toán bảng tổng hợp phân vùng đa chiều (Cube)...")
+    # 3. Trích xuất ma trận tổng hợp theo các chiều từ water_cube (tức thì 0.05s)
+    print("[3/4] Đang trích xuất bảng tổng hợp phân vùng đa chiều (Cube)...")
     c.execute('''
         SELECT 
             nam, thang, donVi, maTuyenDoc, maPhamVi, mucDich, maDoiTuongGia,
-            COUNT(*) as soHoaDon,
-            COUNT(DISTINCT maKhachHang) as soKhachHang,
-            SUM(tieuThu) as tieuThu,
-            SUM(thanhTien) as thanhTien,
-            SUM(phiVAT) as phiVAT,
-            SUM(phiBVMT) as phiBVMT,
-            SUM(tongTien) as tongTien
-        FROM water_data
-        GROUP BY nam, thang, donVi, maTuyenDoc, maPhamVi, mucDich, maDoiTuongGia
+            soHoaDon, soKhachHang, tieuThu, thanhTien, phiVAT, phiBVMT, tongTien
+        FROM water_cube
+        ORDER BY nam DESC, thang DESC
     ''')
     cube_cols = ['nam', 'thang', 'donVi', 'maTuyenDoc', 'maPhamVi', 'mucDich', 'maDoiTuongGia', 'soHoaDon', 'soKhachHang', 'tieuThu', 'thanhTien', 'phiVAT', 'phiBVMT', 'tongTien']
     cube_rows = [list(r) for r in c.fetchall()]
@@ -114,7 +114,7 @@ def build_github_pages():
 
         c.execute('''
             SELECT 
-                donVi, maKhachHang, tenKhachHang, nam, thang,
+                UPPER(TRIM(donVi)) as donVi, maKhachHang, tenKhachHang, nam, thang,
                 maTuyenDoc, maPhamVi, mucDich, maDoiTuongGia,
                 tieuThu, thanhTien, phiVAT, phiBVMT, phiDuyTriDauNoi, tongTien
             FROM water_data

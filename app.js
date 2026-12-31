@@ -482,7 +482,17 @@ window.mockApiCustomerChanges = async function(payload) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload || {})
             });
-            if (res.ok) return await res.json();
+            if (res.ok) {
+                const data = await res.json();
+                if (data) {
+                    if (data.totalA === undefined) data.totalA = data.countA ?? 0;
+                    if (data.totalB === undefined) data.totalB = data.countB ?? 0;
+                    if (data.newCount === undefined) data.newCount = (data.newCustomers ? data.newCustomers.length : 0);
+                    if (data.reinstatedCount === undefined) data.reinstatedCount = (data.reinstatedCustomers ? data.reinstatedCustomers.length : 0);
+                    if (data.cancelledCount === undefined) data.cancelledCount = (data.cancelledCustomers ? data.cancelledCustomers.length : 0);
+                }
+                return data;
+            }
         } catch (err) {
             console.warn("Lỗi gọi /api/customer-changes, dùng fallback client:", err);
         }
@@ -726,6 +736,232 @@ window.mockApiTopVolumeChanges = async function(payload) {
     };
 };
 
+window.mockApiZeroVolumeCheck = async function(payload) {
+    if (window.isLocalhostApi) {
+        try {
+            const res = await fetch('/api/zero-volume-check', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {})
+            });
+            if (res.ok) return await res.json();
+        } catch (err) {
+            console.warn("Lỗi gọi /api/zero-volume-check, dùng fallback client:", err);
+        }
+    }
+
+    if (window.staticEngine && window.staticEngine.isAvailable) {
+        const res = await window.staticEngine.zeroVolumeCheck(payload);
+        if (res) return res;
+    }
+
+    // Fallback trên dữ liệu bộ nhớ tạm (window.allData)
+    let df = window.allData || [];
+    const shiftYM = (y, m, delta) => {
+        const total = y * 12 + (m - 1) + delta;
+        return { nam: Math.floor(total / 12), thang: (total % 12) + 1 };
+    };
+
+    let p1, p2, p3, p4;
+    if (payload.nam1 && payload.thang1) {
+        const nam1 = parseInt(payload.nam1);
+        const thang1 = parseInt(payload.thang1);
+        p1 = { nam: nam1, thang: thang1 };
+        p2 = shiftYM(nam1, thang1, 1);
+        p3 = shiftYM(nam1, thang1, 2);
+        if (payload.nam4 && payload.thang4) {
+            p4 = { nam: parseInt(payload.nam4), thang: parseInt(payload.thang4) };
+        } else {
+            p4 = shiftYM(nam1, thang1, 3);
+        }
+    } else {
+        const nam4 = parseInt(payload.nam || payload.nam4) || 2026;
+        const thang4 = parseInt(payload.thang || payload.thang4) || 9;
+        p1 = shiftYM(nam4, thang4, -3);
+        p2 = shiftYM(nam4, thang4, -2);
+        p3 = shiftYM(nam4, thang4, -1);
+        p4 = { nam: nam4, thang: thang4 };
+    }
+
+    const minVol = parseNum(payload.minVolume) || 0;
+    const searchTerm = (payload.searchTerm || '').trim().toLowerCase();
+
+    const periods = [p1, p2, p3, p4].map(p => ({
+        nam: p.nam,
+        thang: p.thang,
+        label: `${String(p.thang).padStart(2, '0')}/${p.nam}`
+    }));
+
+    const checkFilter = (r) => {
+        if (payload.donVi && payload.donVi.length && !payload.donVi.includes(r.donVi)) return false;
+        if (payload.maTuyenDoc && payload.maTuyenDoc.length && !payload.maTuyenDoc.includes(r.maTuyenDoc)) return false;
+        if (payload.maPhamVi && payload.maPhamVi.length && !payload.maPhamVi.includes(r.maPhamVi)) return false;
+        if (payload.mucDich && payload.mucDich.length && !payload.mucDich.includes(r.mucDich)) return false;
+        if (payload.maDoiTuongGia && payload.maDoiTuongGia.length && !payload.maDoiTuongGia.includes(r.maDoiTuongGia)) return false;
+        return true;
+    };
+
+    const rowsM1 = df.filter(r => r.nam === p1.nam && r.thang === p1.thang);
+    const rowsM2 = df.filter(r => r.nam === p2.nam && r.thang === p2.thang);
+    const rowsM3 = df.filter(r => r.nam === p3.nam && r.thang === p3.thang);
+    const rowsM4 = df.filter(r => r.nam === p4.nam && r.thang === p4.thang);
+
+    const missingPeriods = [];
+    [rowsM1, rowsM2, rowsM3, rowsM4].forEach((arr, idx) => {
+        if (!arr || arr.length === 0) missingPeriods.push(periods[idx].label);
+    });
+
+    const buildZeroSet = (rows) => {
+        const sumMap = new Map();
+        rows.forEach(r => {
+            if (!r.maKhachHang || !checkFilter(r)) return;
+            sumMap.set(r.maKhachHang, (sumMap.get(r.maKhachHang) || 0) + parseNum(r.tieuThu));
+        });
+        const zeroSet = new Set();
+        sumMap.forEach((sl, code) => { if (sl <= 0) zeroSet.add(code); });
+        return zeroSet;
+    };
+
+    const zeroM1 = buildZeroSet(rowsM1);
+    const zeroM2 = buildZeroSet(rowsM2);
+
+    const mapM3 = new Map();
+    rowsM3.forEach(r => {
+        const code = r.maKhachHang;
+        if (!code || !zeroM1.has(code) || !zeroM2.has(code) || !checkFilter(r)) return;
+        if (!mapM3.has(code)) {
+            mapM3.set(code, {
+                maKhachHang: code,
+                tenKhachHang: r.tenKhachHang || '',
+                donVi: r.donVi || '',
+                maTuyenDoc: r.maTuyenDoc || '',
+                maPhamVi: r.maPhamVi || '',
+                mucDich: r.mucDich || '',
+                maDoiTuongGia: r.maDoiTuongGia || '',
+                tieuThuT3: 0,
+                phiDuyTriT3: 0,
+                tongTienT3: 0
+            });
+        }
+        const item = mapM3.get(code);
+        item.tieuThuT3 += parseNum(r.tieuThu);
+        item.phiDuyTriT3 += parseNum(r.phiDuyTriDauNoi);
+        item.tongTienT3 += parseNum(r.tongTien);
+    });
+
+    mapM3.forEach((val, code) => {
+        if (val.tieuThuT3 > 0) mapM3.delete(code);
+    });
+
+    const allM4Codes = new Set();
+    const mapM4 = new Map();
+    rowsM4.forEach(r => {
+        const code = r.maKhachHang;
+        if (!code) return;
+        if (checkFilter(r)) allM4Codes.add(code);
+        if (!mapM3.has(code)) return;
+        if (!mapM4.has(code)) {
+            mapM4.set(code, {
+                tenKhachHang: r.tenKhachHang || '',
+                donVi: r.donVi || '',
+                maTuyenDoc: r.maTuyenDoc || '',
+                maPhamVi: r.maPhamVi || '',
+                mucDich: r.mucDich || '',
+                maDoiTuongGia: r.maDoiTuongGia || '',
+                tieuThu: 0,
+                thanhTien: 0,
+                tongTien: 0
+            });
+        }
+        const item = mapM4.get(code);
+        item.tieuThu += parseNum(r.tieuThu);
+        item.thanhTien += parseNum(r.thanhTien);
+        item.tongTien += parseNum(r.tongTien);
+    });
+
+    const zero3mList = [];
+    const activeM4 = [];
+    const cancelledM4 = [];
+    let activeGtZeroCount = 0;
+    let activeEqZeroCount = 0;
+
+    mapM3.forEach((m3, code) => {
+        const m4 = mapM4.get(code);
+        const tenKH = (m4 && m4.tenKhachHang) || m3.tenKhachHang || '';
+        if (searchTerm && !code.toLowerCase().includes(searchTerm) && !tenKH.toLowerCase().includes(searchTerm)) {
+            return;
+        }
+        const present = !!m4;
+        const slM4 = present ? m4.tieuThu : 0;
+        const ttM4 = present ? m4.thanhTien : 0;
+        const tongM4 = present ? m4.tongTien : 0;
+
+        const item = {
+            maKhachHang: code,
+            tenKhachHang: tenKH,
+            donVi: (m4 && m4.donVi) || m3.donVi || '',
+            maTuyenDoc: (m4 && m4.maTuyenDoc) || m3.maTuyenDoc || '',
+            maPhamVi: (m4 && m4.maPhamVi) || m3.maPhamVi || '',
+            mucDich: (m4 && m4.mucDich) || m3.mucDich || '',
+            maDoiTuongGia: (m4 && m4.maDoiTuongGia) || m3.maDoiTuongGia || '',
+            slT1: 0,
+            slT2: 0,
+            slT3: 0,
+            slT4: present ? slM4 : null,
+            tieuThu: slM4,
+            thanhTien: ttM4,
+            tongTien: tongM4,
+            phiDuyTriT3: m3.phiDuyTriT3,
+            tongTienT3: m3.tongTienT3,
+            presentInM4: present,
+            trangThaiM4: !present
+                ? 'Khách hàng hủy (Không có trong DS T4)'
+                : (slM4 > 0 ? 'Có trong DS T4 - Có phát sinh (SL > 0)' : 'Có trong DS T4 - Có phát sinh (SL = 0)')
+        };
+
+        zero3mList.push(item);
+
+        if (!present) {
+            cancelledM4.push(item);
+        } else {
+            // Có trong tổng danh sách khách hàng ở tháng thứ 4 -> tính là có phát sinh dù sản lượng bằng 0
+            if (slM4 >= minVol) {
+                activeM4.push(item);
+                if (slM4 > 0) activeGtZeroCount++;
+                else activeEqZeroCount++;
+            }
+        }
+    });
+
+    zero3mList.sort((a, b) => String(a.donVi).localeCompare(String(b.donVi), 'vi') || String(a.maKhachHang).localeCompare(String(b.maKhachHang)));
+    activeM4.sort((a, b) => (b.tieuThu - a.tieuThu) || String(a.donVi).localeCompare(String(b.donVi), 'vi'));
+    cancelledM4.sort((a, b) => String(a.donVi).localeCompare(String(b.donVi), 'vi') || String(a.maKhachHang).localeCompare(String(b.maKhachHang)));
+
+    let activeM4TotalVol = 0, activeM4TotalThanhTien = 0, activeM4TotalTongTien = 0;
+    activeM4.forEach(x => {
+        activeM4TotalVol += x.tieuThu;
+        activeM4TotalThanhTien += x.thanhTien;
+        activeM4TotalTongTien += x.tongTien;
+    });
+
+    return {
+        periods,
+        missingPeriods,
+        total3mZero: zero3mList.length,
+        totalM4AllCustomers: allM4Codes.size,
+        activeM4Count: activeM4.length,
+        activeGtZeroCount,
+        activeEqZeroCount,
+        activeM4TotalVol,
+        activeM4TotalThanhTien,
+        activeM4TotalTongTien,
+        cancelledM4Count: cancelledM4.length,
+        zero3mCustomers: zero3mList,
+        activeM4Customers: activeM4,
+        cancelledM4Customers: cancelledM4
+    };
+};
+
 
 function buildMonthlyMatrixSheet(df, valueKey) {
     let years = Array.from(new Set(df.map(r => r.nam))).filter(y => y > 0).sort((a, b) => a - b);
@@ -837,6 +1073,28 @@ function buildDonViMonthlyMatrixSheet(df, valueKey) {
     return ws;
 }
 
+function buildCustomerExportSheet(list, forceVolume) {
+    const headers = ["Mã tuyến đọc", "Mã đơn vị", "Mã khách hàng", "Tên khách hàng", "Địa chỉ", "Sản lượng"];
+    const rows = (list || []).map(r => ({
+        "Mã tuyến đọc": r.maTuyenDoc || "",
+        "Mã đơn vị": r.donVi || "",
+        "Mã khách hàng": r.maKhachHang || "",
+        "Tên khách hàng": r.tenKhachHang || "",
+        "Địa chỉ": r.diaChi || "",
+        "Sản lượng": forceVolume !== undefined ? forceVolume : (Number(r.tieuThu) || 0)
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows, { header: headers });
+    ws['!cols'] = [
+        { wch: 14 }, // Mã tuyến đọc
+        { wch: 12 }, // Mã đơn vị
+        { wch: 16 }, // Mã khách hàng
+        { wch: 28 }, // Tên khách hàng
+        { wch: 30 }, // Địa chỉ
+        { wch: 14 }  // Sản lượng
+    ];
+    return ws;
+}
+
 window.clientSideExport = async function(basePayload, currentTab) {
     const filename = currentTab === 'summary' 
         ? `bao_cao_tong_hop_${new Date().toISOString().slice(0,10)}.xlsx` 
@@ -854,9 +1112,9 @@ window.clientSideExport = async function(basePayload, currentTab) {
         };
         const changes = await window.mockApiCustomerChanges(payload);
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(changes.newCustomers), "KH_Moi");
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(changes.reinstatedCustomers), "KH_LapLai");
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(changes.cancelledCustomers), "KH_Huy");
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(changes.newCustomers), "KH_Moi");
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(changes.reinstatedCustomers), "KH_LapLai");
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(changes.cancelledCustomers, 0), "KH_Huy");
         XLSX.writeFile(wb, "BaoCao_BienDong_KH.xlsx");
         return;
     }
@@ -879,21 +1137,56 @@ window.clientSideExport = async function(basePayload, currentTab) {
             isExport: true
         };
         const res = await window.mockApiTopVolumeChanges(payload);
-        const exportRows = res.records.map((r, i) => ({
-            "STT": i + 1,
-            "Mã KH": r.maKhachHang,
-            "Tên Khách Hàng": r.tenKhachHang,
-            "Đơn vị": r.donVi,
-            "Mục đích SD": r.mucDich,
-            "Sản lượng Kỳ A (m³)": r.slA,
-            "Sản lượng Kỳ B (m³)": r.slB,
-            "Chênh lệch (m³)": r.delta,
-            "Tỷ lệ % Biến động": r.isNew ? "Mới (Kỳ A = 0)" : (r.pct.toFixed(2) + "%")
+        const exportRows = res.records.map(r => ({
+            "Mã tuyến đọc": r.maTuyenDoc || "",
+            "Mã đơn vị": r.donVi || "",
+            "Mã khách hàng": r.maKhachHang || "",
+            "Tên khách hàng": r.tenKhachHang || "",
+            "Địa chỉ": r.diaChi || "",
+            "Sản lượng": Number(r.slB !== undefined ? r.slB : r.sl_B) || 0,
+            "Sản lượng Kỳ A (m³)": Number(r.slA !== undefined ? r.slA : r.sl_A) || 0,
+            "Chênh lệch (m³)": r.delta !== undefined ? r.delta : -(r.drop || 0),
+            "Tỷ lệ % Biến động": r.isNew ? "Mới (Kỳ A = 0)" : ((r.pct || 0).toFixed(2) + "%")
         }));
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.json_to_sheet(exportRows);
+        ws['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 28 }, { wch: 30 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 18 }];
         XLSX.utils.book_append_sheet(wb, ws, payload.mode === 'increase' ? "Top_Tang_San_Luong" : "Top_Giam_San_Luong");
         XLSX.writeFile(wb, payload.mode === 'increase' ? "BaoCao_Top_Tang_San_Luong.xlsx" : "BaoCao_Top_Giam_San_Luong.xlsx");
+        return;
+    }
+
+    if (currentTab === 'zerovol') {
+        const nam1 = parseInt((document.getElementById('zv-nam1') || {}).value) || 2026;
+        const thang1 = parseInt((document.getElementById('zv-thang1') || {}).value) || 6;
+        const nam4 = parseInt((document.getElementById('zv-nam4') || {}).value) || 2026;
+        const thang4 = parseInt((document.getElementById('zv-thang4') || {}).value) || 9;
+        const minVolume = parseNum((document.getElementById('zv-minVolume') || {}).value) || 0;
+        const searchTerm = ((document.getElementById('zv-search-input') || {}).value || '').trim();
+        const payload = {
+            nam1,
+            thang1,
+            nam4,
+            thang4,
+            minVolume,
+            searchTerm,
+            donVi: activeFilters.donVi,
+            maTuyenDoc: activeFilters.maTuyenDoc,
+            maPhamVi: activeFilters.maPhamVi,
+            mucDich: activeFilters.mucDich,
+            maDoiTuongGia: activeFilters.maDoiTuongGia,
+            isExport: true
+        };
+        const res = await window.mockApiZeroVolumeCheck(payload);
+        const p = res.periods || [
+            { label: 'T1' }, { label: 'T2' }, { label: 'T3' }, { label: `${String(thang4).padStart(2, '0')}/${nam4}` }
+        ];
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(res.zero3mCustomers, 0), "B1_DS_KH_3Thang_SL0");
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(res.activeM4Customers), "B2_KH_Co_Phat_Sinh_T4");
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(res.cancelledM4Customers, 0), "B2_KH_Bi_Huy_T4");
+        XLSX.writeFile(wb, `BaoCao_KH_3Thang_SL0_${p[0].label.replace('/','-')}_den_${p[2].label.replace('/','-')}_SoSanh_${p[3].label.replace('/','-')}.xlsx`);
         return;
     }
 
@@ -936,7 +1229,7 @@ window.clientSideExport = async function(basePayload, currentTab) {
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(q.grouped_records), "Tong_Hop_Chi_Tiet");
         }
     } else {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(q.detail_records), "Chi_Tiet");
+        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(q.detail_records), "Chi_Tiet");
     }
     
     XLSX.writeFile(wb, filename);
@@ -968,12 +1261,156 @@ window.hideLoading = function() {
     }, 500);
 };
 
+// ==========================================
+// UPLOAD EXCEL -> SQLITE (Localhost Server)
+// ==========================================
+window.detectSqliteServer = async function() {
+    if (window.isLocalhostApi) return true;
+    if (window.location.protocol === 'file:') return false;
+    try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 2500);
+        const res = await fetch('/api/status', { cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data && data.status === 'ok') {
+            window.isLocalhostApi = true;
+            window.updateUploadModeUI();
+            return true;
+        }
+    } catch (e) { /* Không có server SQLite (GitHub Pages) */ }
+    return false;
+};
+
+window.updateUploadModeUI = function() {
+    const isServer = !!window.isLocalhostApi;
+    const label = document.getElementById('upload-summary-label');
+    const hint = document.getElementById('upload-mode-hint');
+    const btn = document.getElementById('btn-load-file');
+    const override = document.getElementById('upload-period-override');
+    if (label) label.innerText = isServer ? '⬆️ Nạp file Excel mới vào SQLite' : '📂 Nạp file phụ từ máy cá nhân';
+    if (btn) btn.innerText = isServer ? '⬆️ Nạp & Cập nhật Database' : 'Nạp File Thủ Công';
+    if (hint) {
+        hint.innerHTML = isServer
+            ? '🟢 Đã kết nối SQLite. File sẽ được lưu vào <b>input/&lt;năm&gt;/&lt;tháng&gt;</b> và <b>thay thế</b> dữ liệu của tháng tương ứng trong data.db.'
+            : 'Dữ liệu chỉ được lưu tạm trên trình duyệt này.';
+        hint.className = isServer ? 'text-[10px] leading-snug text-emerald-700' : 'text-[10px] leading-snug text-slate-400';
+    }
+    if (override) {
+        override.classList.toggle('hidden', !isServer);
+        const yearSel = document.getElementById('upload-override-nam');
+        const monthSel = document.getElementById('upload-override-thang');
+        if (yearSel && yearSel.options.length <= 1) {
+            const cur = new Date().getFullYear();
+            for (let y = cur + 1; y >= cur - 6; y--) yearSel.add(new Option(`Năm ${y}`, y));
+        }
+        if (monthSel && monthSel.options.length <= 1) {
+            for (let m = 1; m <= 12; m++) monthSel.add(new Option(`Tháng ${m}`, m));
+        }
+    }
+};
+
+function escapeHtmlText(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderUploadResult(data) {
+    const box = document.getElementById('upload-result');
+    if (!box) return;
+    const results = (data && data.results) || [];
+    const lines = results.map(r => {
+        if (r.status === 'ok') {
+            const periods = (r.periods || []).map(p => `${String(p.thang).padStart(2, '0')}/${p.nam}`).join(', ');
+            return `<div>✅ <b>${escapeHtmlText(r.file)}</b> → input/${escapeHtmlText(r.relPath)}<br><span class="text-slate-500">${r.rows.toLocaleString('vi-VN')} dòng · kỳ ${periods}${r.replaced ? ' · đã thay thế file cũ' : ''}</span></div>`;
+        }
+        return `<div>❌ <b>${escapeHtmlText(r.file)}</b>: ${escapeHtmlText(r.message)}</div>`;
+    });
+    if (!results.length && data && data.error) lines.push(`<div>❌ ${escapeHtmlText(data.error)}</div>`);
+    if (data && typeof data.totalRecords === 'number') {
+        lines.push(`<div class="mt-1 pt-1 border-t text-slate-600">Tổng database: <b>${data.totalRecords.toLocaleString('vi-VN')}</b> dòng${data.elapsedSec ? ` (${data.elapsedSec}s)` : ''}</div>`);
+    }
+    const ok = data && data.imported > 0;
+    box.className = `text-[11px] leading-snug rounded-lg border p-2 flex flex-col gap-1 ${ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-700'}`;
+    box.innerHTML = lines.join('');
+}
+
+window.uploadFilesToSqlite = function(files, overrideNam, overrideThang, onProgress) {
+    return new Promise((resolve, reject) => {
+        const form = new FormData();
+        files.forEach(f => form.append('files', f, f.name));
+        if (overrideNam) form.append('nam', overrideNam);
+        if (overrideThang) form.append('thang', overrideThang);
+
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/upload');
+        xhr.upload.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+        xhr.upload.onload = () => onProgress && onProgress(1);
+        xhr.onload = () => {
+            let data = null;
+            try { data = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
+            if (!data) return reject(new Error(`Máy chủ trả về lỗi HTTP ${xhr.status}`));
+            resolve(data);
+        };
+        xhr.onerror = () => reject(new Error('Mất kết nối tới máy chủ SQLite.'));
+        xhr.send(form);
+    });
+};
+
+async function handleFileUploadToSqlite(files) {
+    const loadingStatusText = document.getElementById('loading-status-text');
+    const loadingProgressBar = document.getElementById('loading-progress-bar');
+    const overrideNam = (document.getElementById('upload-override-nam') || {}).value || '';
+    const overrideThang = (document.getElementById('upload-override-thang') || {}).value || '';
+    const btn = document.getElementById('btn-load-file');
+
+    window.showLoading(`Đang tải ${files.length} file lên máy chủ...`);
+    if (btn) btn.disabled = true;
+    try {
+        const data = await window.uploadFilesToSqlite(files, overrideNam, overrideThang, ratio => {
+            const pct = Math.round(ratio * 60);
+            if (loadingProgressBar) loadingProgressBar.style.width = `${pct}%`;
+            if (loadingStatusText) {
+                loadingStatusText.innerText = ratio < 1
+                    ? `Đang tải lên... ${Math.round(ratio * 100)}%`
+                    : 'Đang đọc file Excel và cập nhật vào SQLite...';
+            }
+        });
+        renderUploadResult(data);
+
+        if (data.imported > 0) {
+            if (loadingProgressBar) loadingProgressBar.style.width = '85%';
+            if (loadingStatusText) loadingStatusText.innerText = 'Đang làm mới báo cáo...';
+            window.updateGithubSyncUIStatus(`🟢 Localhost SQLite: ${data.totalRecords.toLocaleString('vi-VN')} dòng (vừa cập nhật)`);
+            for (let key in activeFilters) {
+                activeFilters[key] = [];
+            }
+            await fetchFilterOptions();
+            await applyFilters();
+            const fileInput = document.getElementById('file-upload');
+            if (fileInput) fileInput.value = '';
+            if (loadingProgressBar) loadingProgressBar.style.width = '100%';
+        }
+    } catch (err) {
+        console.error('Lỗi tải file lên SQLite:', err);
+        renderUploadResult({ error: err.message || String(err), results: [] });
+    } finally {
+        if (btn) btn.disabled = false;
+        window.hideLoading();
+    }
+}
+
 // File Upload Handler
 window.handleFileUpload = async function() {
     const fileInput = document.getElementById('file-upload');
     if (!fileInput.files.length) {
         alert("Vui lòng chọn ít nhất một file Excel!");
         return;
+    }
+
+    // Có server SQLite -> tải file lên và cập nhật thẳng vào database
+    if (await window.detectSqliteServer()) {
+        return handleFileUploadToSqlite(Array.from(fileInput.files));
     }
     
     window.showLoading('Đang đọc các file...');
@@ -1071,11 +1508,27 @@ window.syncDataFromGithub = async function(forceRefresh = false) {
         const isLocalhostHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
         if (isLocalhostHost) {
             try {
+                if (forceRefresh) {
+                    if (window.showLoading) window.showLoading('Đang quét và đồng bộ dữ liệu từ thư mục input...');
+                    try {
+                        const syncRes = await fetch('/api/sync', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ force: false }),
+                            cache: 'no-store'
+                        });
+                        const syncData = await syncRes.json();
+                        console.log("Kết quả /api/sync:", syncData);
+                    } catch (syncErr) {
+                        console.warn("Lỗi gọi /api/sync:", syncErr);
+                    }
+                }
                 const apiRes = await fetch('/api/status', { cache: 'no-store' });
                 if (apiRes.ok) {
                     const apiData = await apiRes.json();
                     if (apiData.status === 'ok') {
                         window.isLocalhostApi = true;
+                        window.updateUploadModeUI();
                         console.log("Đã kết nối thành công Localhost SQLite Engine:", apiData);
                         window.updateGithubSyncUIStatus(`🟢 Localhost SQLite: ${apiData.totalRecords.toLocaleString('vi-VN')} dòng (< 20ms)`);
                         
@@ -1098,6 +1551,10 @@ window.syncDataFromGithub = async function(forceRefresh = false) {
 
         // 2. Kiểm tra nếu đang chạy chế độ Static GitHub Pages (data/summary.json)
         if (window.staticEngine) {
+            if (forceRefresh) {
+                window.staticEngine.summaryData = null;
+                window.staticEngine.loadedChunks = {};
+            }
             const staticReady = await window.staticEngine.init();
             if (staticReady) {
                 window.isStaticGitHubPages = true;
