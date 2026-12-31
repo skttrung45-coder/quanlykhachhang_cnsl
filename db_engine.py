@@ -1037,3 +1037,63 @@ def query_zero_volume_customers(payload):
         return res_obj
     finally:
         conn.close()
+
+
+def query_summary_matrix(payload):
+    """Tổng hợp ma trận đơn vị x năm x tháng siêu nhanh từ water_cube (hoặc water_data nếu có searchTerm)."""
+    conn = get_connection()
+    try:
+        c = conn.cursor()
+        search_term = (payload.get('searchTerm') or '').strip() if payload else ''
+        where_sql, params = build_where_clause(payload or {})
+        tbl = 'water_data' if search_term else 'water_cube'
+        sql = f'''
+            SELECT
+                UPPER(TRIM(donVi)) AS donVi,
+                nam,
+                thang,
+                COALESCE(SUM(tieuThu), 0) AS tieuThu,
+                COALESCE(SUM(tongTien), 0) AS tongTien
+            FROM {tbl}
+            {where_sql}
+            GROUP BY UPPER(TRIM(donVi)), nam, thang
+            ORDER BY nam ASC, thang ASC, donVi ASC
+        '''
+        c.execute(sql, params)
+        return [
+            {
+                'donVi': r['donVi'] or '',
+                'nam': r['nam'],
+                'thang': r['thang'],
+                'tieuThu': float(r['tieuThu'] or 0),
+                'tongTien': float(r['tongTien'] or 0),
+            }
+            for r in c.fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def iter_detail_rows_for_export(payload, batch_size=5000):
+    """Generator trả về từng lô bản ghi chi tiết từ SQLite để stream CSV không tốn RAM."""
+    conn = get_connection()
+    try:
+        c = conn.cursor()
+        where_sql, params = build_where_clause(payload or {})
+        sql = f'''
+            SELECT
+                nam, thang, UPPER(TRIM(donVi)), maTuyenDoc, maPhamVi,
+                maKhachHang, tenKhachHang, mucDich, maDoiTuongGia,
+                tieuThu, thanhTien, phiVAT, phiBVMT, phiDuyTriDauNoi, tongTien
+            FROM water_data
+            {where_sql}
+            ORDER BY nam DESC, thang DESC, maKhachHang ASC
+        '''
+        c.execute(sql, params)
+        while True:
+            batch = c.fetchmany(batch_size)
+            if not batch:
+                break
+            yield batch
+    finally:
+        conn.close()

@@ -1,9 +1,11 @@
 import os
 import sys
 import json
+import csv
+import io
 import sqlite3
 import time
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, Response, stream_with_context
 
 if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -32,7 +34,7 @@ def compress_and_cache_response(response):
         response.headers['Cache-Control'] = 'public, max-age=3600'
     
     # Nén Gzip tự động nếu client hỗ trợ và response đủ lớn (> 500 bytes)
-    if response.status_code < 200 or response.status_code >= 300 or response.direct_passthrough:
+    if response.status_code < 200 or response.status_code >= 300 or response.direct_passthrough or response.is_streamed:
         return response
     
     accept_encoding = request.headers.get('Accept-Encoding', '')
@@ -126,6 +128,60 @@ def api_zero_volume_check():
         payload = request.get_json(force=True) or {}
         res = db_engine.query_zero_volume_customers(payload)
         return jsonify(res)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/summary-matrix', methods=['POST'])
+def api_summary_matrix():
+    try:
+        payload = request.get_json(silent=True) or {}
+        rows = db_engine.query_summary_matrix(payload)
+        return jsonify({'rows': rows})
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/export-detail-csv', methods=['POST'])
+def api_export_detail_csv():
+    try:
+        payload = request.get_json(silent=True) or {}
+        headers = [
+            "Năm", "Tháng", "Mã đơn vị", "Mã tuyến đọc", "Mã phạm vi",
+            "Mã khách hàng", "Tên khách hàng", "Mục đích", "Mã đối tượng giá",
+            "Sản lượng (m³)", "Thành tiền", "Thuế VAT", "Phí BVMT",
+            "Phí duy trì đấu nối", "Tổng tiền"
+        ]
+
+        def generate():
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(headers)
+            yield '\ufeff' + buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+            for batch in db_engine.iter_detail_rows_for_export(payload):
+                for r in batch:
+                    writer.writerow([
+                        r[0], r[1], r[2] or '', r[3] or '', r[4] or '',
+                        r[5] or '', r[6] or '', r[7] or '', r[8] or '',
+                        r[9] or 0, r[10] or 0, r[11] or 0, r[12] or 0,
+                        r[13] or 0, r[14] or 0
+                    ])
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate(0)
+
+        return Response(
+            stream_with_context(generate()),
+            mimetype='text/csv; charset=utf-8',
+            headers={
+                'Content-Disposition': 'attachment; filename="bao_cao_chi_tiet.csv"',
+                'Cache-Control': 'no-cache, no-store, must-revalidate'
+            }
+        )
     except Exception as e:
         import traceback
         traceback.print_exc()

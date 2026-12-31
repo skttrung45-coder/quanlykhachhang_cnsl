@@ -1095,10 +1095,91 @@ function buildCustomerExportSheet(list, forceVolume) {
     return ws;
 }
 
+const DETAIL_EXPORT_HEADERS = [
+    "Năm", "Tháng", "Mã đơn vị", "Mã tuyến đọc", "Mã phạm vi",
+    "Mã khách hàng", "Tên khách hàng", "Mục đích", "Mã đối tượng giá",
+    "Sản lượng (m³)", "Thành tiền", "Thuế VAT", "Phí BVMT",
+    "Phí duy trì đấu nối", "Tổng tiền"
+];
+
+function detailRowToExportArray(r) {
+    if (Array.isArray(r)) {
+        return [
+            r[3] || 0, r[4] || 0, r[0] || "", r[5] || "", r[6] || "",
+            r[1] || "", r[2] || "", r[7] || "", r[8] || "",
+            Number(r[9]) || 0, Number(r[10]) || 0, Number(r[11]) || 0,
+            Number(r[12]) || 0, Number(r[13]) || 0, Number(r[14]) || 0
+        ];
+    }
+    return [
+        r.nam || 0, r.thang || 0, r.donVi || "", r.maTuyenDoc || "", r.maPhamVi || "",
+        r.maKhachHang || "", r.tenKhachHang || "", r.mucDich || "", r.maDoiTuongGia || "",
+        Number(r.tieuThu) || 0, Number(r.thanhTien) || 0, Number(r.phiVAT) || 0,
+        Number(r.phiBVMT) || 0, Number(r.phiDuyTriDauNoi) || 0, Number(r.tongTien) || 0
+    ];
+}
+
+function buildDetailExportSheet(list) {
+    const aoa = [DETAIL_EXPORT_HEADERS];
+    for (let i = 0; i < (list || []).length; i++) {
+        aoa.push(detailRowToExportArray(list[i]));
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+        { wch: 7 },  // Năm
+        { wch: 7 },  // Tháng
+        { wch: 11 }, // Mã đơn vị
+        { wch: 13 }, // Mã tuyến đọc
+        { wch: 14 }, // Mã phạm vi
+        { wch: 15 }, // Mã khách hàng
+        { wch: 28 }, // Tên khách hàng
+        { wch: 11 }, // Mục đích
+        { wch: 16 }, // Mã đối tượng giá
+        { wch: 14 }, // Sản lượng
+        { wch: 15 }, // Thành tiền
+        { wch: 13 }, // Thuế VAT
+        { wch: 13 }, // Phí BVMT
+        { wch: 18 }, // Phí duy trì đấu nối
+        { wch: 15 }  // Tổng tiền
+    ];
+    return ws;
+}
+
+function csvEscape(val) {
+    if (val === null || val === undefined) return '';
+    const s = String(val);
+    if (s.includes('"') || s.includes(',') || s.includes('\n') || s.includes('\r')) {
+        return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+}
+
+function formatDetailRowsToCsvChunk(rows) {
+    const lines = new Array(rows.length);
+    for (let i = 0; i < rows.length; i++) {
+        const arr = detailRowToExportArray(rows[i]);
+        lines[i] = arr.map(csvEscape).join(',');
+    }
+    return lines.join('\r\n') + '\r\n';
+}
+
+function downloadCsvBlob(parts, filename) {
+    const blob = new Blob(['\uFEFF', ...parts], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 window.clientSideExport = async function(basePayload, currentTab) {
+    const dateTag = new Date().toISOString().slice(0, 10);
     const filename = currentTab === 'summary' 
-        ? `bao_cao_tong_hop_${new Date().toISOString().slice(0,10)}.xlsx` 
-        : `bao_cao_chi_tiet_${new Date().toISOString().slice(0,10)}.xlsx`;
+        ? `bao_cao_tong_hop_${dateTag}.xlsx` 
+        : `bao_cao_chi_tiet_${dateTag}.xlsx`;
         
     let data;
     if (currentTab === 'custchange') {
@@ -1190,13 +1271,36 @@ window.clientSideExport = async function(basePayload, currentTab) {
         return;
     }
 
-    basePayload.limit = 9999999;
-    const q = await window.mockApiQuery(basePayload);
-
-    
+    const EXCEL_MAX_SAFE_ROWS = 250000;
     const wb = XLSX.utils.book_new();
     if (currentTab === 'summary') {
-        const dfFiltered = q.detail_records || [];
+        const hasSearch = !!(basePayload.searchTerm && String(basePayload.searchTerm).trim());
+        let dfFiltered = [];
+        let q = null;
+
+        if (window.isLocalhostApi && !hasSearch) {
+            const [matRes, queryRes] = await Promise.all([
+                fetch('/api/summary-matrix', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(basePayload)
+                }),
+                window.mockApiQuery({ ...basePayload, limit: 0 })
+            ]);
+            if (matRes.ok) {
+                const matData = await matRes.json();
+                dfFiltered = matData.rows || [];
+            }
+            q = queryRes;
+        } else if (window.staticEngine && window.staticEngine.isAvailable && !hasSearch) {
+            dfFiltered = window.staticEngine.getSummaryMatrixRows(basePayload);
+            q = await window.staticEngine.query({ ...basePayload, limit: 0 });
+        } else {
+            const exportPayload = { ...basePayload, limit: 9999999, offset: 0 };
+            q = await window.mockApiQuery(exportPayload);
+            dfFiltered = q.detail_records || [];
+        }
+
         const years = Array.from(new Set(dfFiltered.map(r => r.nam))).filter(y => y > 0).sort((a, b) => a - b);
 
         // 1. Matrix theo đơn vị x tháng cho Sản lượng & Doanh thu
@@ -1225,14 +1329,121 @@ window.clientSideExport = async function(basePayload, currentTab) {
         XLSX.utils.book_append_sheet(wb, wsDTThang, "Doanh_Thu_Theo_Thang");
 
         // 3. Sheet thống kê gom nhóm chi tiết
-        if (q.grouped_records && q.grouped_records.length > 0) {
+        if (q && q.grouped_records && q.grouped_records.length > 0) {
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(q.grouped_records), "Tong_Hop_Chi_Tiet");
         }
-    } else {
-        XLSX.utils.book_append_sheet(wb, buildCustomerExportSheet(q.detail_records), "Chi_Tiet");
+
+        XLSX.writeFile(wb, filename);
+        return;
     }
-    
-    XLSX.writeFile(wb, filename);
+
+    // Export chi tiết hóa đơn (tất cả các tháng/năm khớp bộ lọc)
+    const csvFilename = `bao_cao_chi_tiet_${dateTag}.csv`;
+    const loadingText = document.getElementById('loading-status-text');
+    const loadingBar = document.getElementById('loading-progress-bar');
+
+    if (window.showLoading) window.showLoading('Đang kiểm tra số lượng hóa đơn cần xuất...');
+    try {
+        if (window.staticEngine && window.staticEngine.isAvailable) {
+            const countRes = await window.staticEngine.query({ ...basePayload, limit: 1, page: 1, offset: 0 });
+            const totalRows = countRes.total_detail || 0;
+            if (totalRows === 0) {
+                alert("Không có dữ liệu hóa đơn nào khớp với bộ lọc để xuất.");
+                return;
+            }
+
+            if (totalRows <= EXCEL_MAX_SAFE_ROWS) {
+                const collected = [];
+                await window.staticEngine.streamDetailRows(
+                    basePayload,
+                    (batch) => {
+                        for (let i = 0; i < batch.length; i++) collected.push(batch[i]);
+                    },
+                    (done, total, rowsSoFar) => {
+                        if (loadingText) loadingText.innerText = `Đang tổng hợp dữ liệu Excel (${done}/${total} kỳ · ${rowsSoFar.toLocaleString('vi-VN')} dòng)...`;
+                        if (loadingBar) loadingBar.style.width = `${Math.round((done / Math.max(1, total)) * 90)}%`;
+                    }
+                );
+                if (loadingText) loadingText.innerText = `Đang tạo file Excel (${collected.length.toLocaleString('vi-VN')} dòng)...`;
+                if (loadingBar) loadingBar.style.width = '95%';
+                XLSX.utils.book_append_sheet(wb, buildDetailExportSheet(collected), "Chi_Tiet");
+                XLSX.writeFile(wb, filename);
+            } else {
+                const csvParts = [DETAIL_EXPORT_HEADERS.map(csvEscape).join(',') + '\r\n'];
+                await window.staticEngine.streamDetailRows(
+                    basePayload,
+                    (batch) => {
+                        csvParts.push(formatDetailRowsToCsvChunk(batch));
+                    },
+                    (done, total, rowsSoFar) => {
+                        if (loadingText) loadingText.innerText = `Dữ liệu lớn (${totalRows.toLocaleString('vi-VN')} dòng) — đang xuất CSV (${done}/${total} kỳ · ${rowsSoFar.toLocaleString('vi-VN')} dòng)...`;
+                        if (loadingBar) loadingBar.style.width = `${Math.round((done / Math.max(1, total)) * 95)}%`;
+                    }
+                );
+                if (loadingText) loadingText.innerText = 'Đang tải xuống file CSV...';
+                if (loadingBar) loadingBar.style.width = '100%';
+                downloadCsvBlob(csvParts, csvFilename);
+            }
+            return;
+        }
+
+        if (window.isLocalhostApi) {
+            const countRes = await window.mockApiQuery({ ...basePayload, limit: 0, page: 1, offset: 0 });
+            const totalRows = countRes.total_detail || 0;
+            if (totalRows === 0) {
+                alert("Không có dữ liệu hóa đơn nào khớp với bộ lọc để xuất.");
+                return;
+            }
+
+            if (totalRows <= EXCEL_MAX_SAFE_ROWS) {
+                if (loadingText) loadingText.innerText = `Đang tải ${totalRows.toLocaleString('vi-VN')} dòng từ SQLite...`;
+                if (loadingBar) loadingBar.style.width = '50%';
+                const fullRes = await window.mockApiQuery({ ...basePayload, limit: totalRows, page: 1, offset: 0 });
+                XLSX.utils.book_append_sheet(wb, buildDetailExportSheet(fullRes.detail_records || []), "Chi_Tiet");
+                XLSX.writeFile(wb, filename);
+            } else {
+                if (loadingText) loadingText.innerText = `Dữ liệu lớn (${totalRows.toLocaleString('vi-VN')} dòng) — đang xuất CSV từ SQLite...`;
+                if (loadingBar) loadingBar.style.width = '60%';
+                const resp = await fetch('/api/export-detail-csv', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(basePayload)
+                });
+                if (!resp.ok) throw new Error(`Lỗi máy chủ SQLite (HTTP ${resp.status})`);
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = csvFilename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+            return;
+        }
+
+        // Fallback (in-memory allData)
+        const q = await window.mockApiQuery({ ...basePayload, limit: 9999999, offset: 0 });
+        const rows = q.detail_records || [];
+        if (rows.length === 0) {
+            alert("Không có dữ liệu hóa đơn nào khớp với bộ lọc để xuất.");
+            return;
+        }
+        if (rows.length <= EXCEL_MAX_SAFE_ROWS) {
+            XLSX.utils.book_append_sheet(wb, buildDetailExportSheet(rows), "Chi_Tiet");
+            XLSX.writeFile(wb, filename);
+        } else {
+            const csvParts = [DETAIL_EXPORT_HEADERS.map(csvEscape).join(',') + '\r\n'];
+            const chunkSize = 20000;
+            for (let i = 0; i < rows.length; i += chunkSize) {
+                csvParts.push(formatDetailRowsToCsvChunk(rows.slice(i, i + chunkSize)));
+            }
+            downloadCsvBlob(csvParts, csvFilename);
+        }
+    } finally {
+        if (window.hideLoading) window.hideLoading();
+    }
 };
 
 // Overlay Helpers

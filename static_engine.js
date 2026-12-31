@@ -17,8 +17,26 @@ function getStaticDataUrl(relPath) {
 window.staticEngine = {
     summaryData: null,
     loadedChunks: {},
+    chunkAccessOrder: [],
+    MAX_CACHED_CHUNKS: 12,
+    _lastSearchCache: null,
     chunkVersions: {},
     isAvailable: false,
+
+    _touchChunkLRU(key) {
+        const idx = this.chunkAccessOrder.indexOf(key);
+        if (idx >= 0) this.chunkAccessOrder.splice(idx, 1);
+        this.chunkAccessOrder.push(key);
+    },
+
+    _evictChunksIfNeeded() {
+        while (this.chunkAccessOrder.length > this.MAX_CACHED_CHUNKS) {
+            const oldestKey = this.chunkAccessOrder.shift();
+            if (oldestKey && this.loadedChunks[oldestKey]) {
+                delete this.loadedChunks[oldestKey];
+            }
+        }
+    },
 
     async init(force = false) {
         if (this.summaryData && !force) return true;
@@ -34,10 +52,17 @@ window.staticEngine = {
                 for (const key of Object.keys(this.loadedChunks)) {
                     if (!nextVersions[key] || this.chunkVersions[key] !== nextVersions[key]) {
                         delete this.loadedChunks[key];
+                        const idx = this.chunkAccessOrder.indexOf(key);
+                        if (idx >= 0) this.chunkAccessOrder.splice(idx, 1);
                     }
                 }
             } else if (force) {
                 this.loadedChunks = {};
+                this.chunkAccessOrder = [];
+            }
+
+            if (force || !this.summaryData || this.summaryData.builtAt !== nextSummary.builtAt) {
+                this._lastSearchCache = null;
             }
 
             this.summaryData = nextSummary;
@@ -51,18 +76,43 @@ window.staticEngine = {
         }
     },
 
-    async loadChunk(nam, thang) {
+    async fetchChunkRaw(nam, thang) {
         const key = `${nam}_${String(thang).padStart(2, '0')}`;
-        if (this.loadedChunks[key]) return this.loadedChunks[key];
+        if (this.loadedChunks[key]) {
+            this._touchChunkLRU(key);
+            const ch = this.loadedChunks[key];
+            return { nam: ch.nam, thang: ch.thang, cols: ch.cols, rows: ch.rows };
+        }
 
         try {
             const ver = (this.chunkVersions && this.chunkVersions[key]) || (this.summaryData && this.summaryData.builtAt) || '';
             const baseUrl = getStaticDataUrl(`data/chunks/${key}.json`);
             const url = ver ? `${baseUrl}?v=${encodeURIComponent(ver)}` : baseUrl;
             const res = await fetch(url);
-
             if (!res.ok) return null;
             const data = await res.json();
+            return {
+                nam: data.nam,
+                thang: data.thang,
+                cols: data.cols,
+                rows: data.rows || []
+            };
+        } catch (e) {
+            console.warn(`[StaticEngine] Lỗi khi tải chunk raw ${key}:`, e);
+            return null;
+        }
+    },
+
+    async loadChunk(nam, thang) {
+        const key = `${nam}_${String(thang).padStart(2, '0')}`;
+        if (this.loadedChunks[key]) {
+            this._touchChunkLRU(key);
+            return this.loadedChunks[key];
+        }
+
+        try {
+            const data = await this.fetchChunkRaw(nam, thang);
+            if (!data) return null;
 
             const cols = data.cols;
             const objects = data.rows.map(r => {
@@ -80,11 +130,122 @@ window.staticEngine = {
                 rows: data.rows,
                 objects: objects
             };
+            this._touchChunkLRU(key);
+            this._evictChunksIfNeeded();
             return this.loadedChunks[key];
         } catch (e) {
             console.warn(`[StaticEngine] Lỗi khi nạp chunk ${key}:`, e);
             return null;
         }
+    },
+
+    rowArrayToObject(r) {
+        return {
+            donVi: r[0],
+            maKhachHang: r[1],
+            tenKhachHang: r[2],
+            nam: r[3],
+            thang: r[4],
+            maTuyenDoc: r[5],
+            maPhamVi: r[6],
+            mucDich: r[7],
+            maDoiTuongGia: r[8],
+            tieuThu: r[9],
+            thanhTien: r[10],
+            phiVAT: r[11],
+            phiBVMT: r[12],
+            phiDuyTriDauNoi: r[13],
+            tongTien: r[14]
+        };
+    },
+
+    getMatchingPeriods(filteredCube) {
+        const periodMap = new Map();
+        for (let i = 0; i < filteredCube.length; i++) {
+            const r = filteredCube[i];
+            const y = r[0], m = r[1];
+            const key = `${y}_${String(m).padStart(2, '0')}`;
+            let entry = periodMap.get(key);
+            if (!entry) {
+                entry = { nam: y, thang: m, count: 0 };
+                periodMap.set(key, entry);
+            }
+            entry.count += r[7];
+        }
+        return Array.from(periodMap.values()).sort((a, b) => (b.nam - a.nam) || (b.thang - a.thang));
+    },
+
+    buildRowMatcher(payload, includeSearch = true) {
+        const donVi = payload && payload.donVi && payload.donVi.length ? new Set(payload.donVi) : null;
+        const maTuyenDoc = payload && payload.maTuyenDoc && payload.maTuyenDoc.length ? new Set(payload.maTuyenDoc) : null;
+        const maPhamVi = payload && payload.maPhamVi && payload.maPhamVi.length ? new Set(payload.maPhamVi) : null;
+        const mucDich = payload && payload.mucDich && payload.mucDich.length ? new Set(payload.mucDich) : null;
+        const maDoiTuongGia = payload && payload.maDoiTuongGia && payload.maDoiTuongGia.length ? new Set(payload.maDoiTuongGia) : null;
+        const term = includeSearch && payload && payload.searchTerm ? String(payload.searchTerm).trim().toLowerCase() : '';
+
+        if (!donVi && !maTuyenDoc && !maPhamVi && !mucDich && !maDoiTuongGia && !term) {
+            return null;
+        }
+
+        return (r) => {
+            if (donVi && !donVi.has(r[0])) return false;
+            if (maTuyenDoc && !maTuyenDoc.has(r[5])) return false;
+            if (maPhamVi && !maPhamVi.has(r[6])) return false;
+            if (mucDich && !mucDich.has(r[7])) return false;
+            if (maDoiTuongGia && !maDoiTuongGia.has(r[8])) return false;
+            if (term) {
+                const mk = r[1] ? String(r[1]).toLowerCase() : '';
+                const tk = r[2] ? String(r[2]).toLowerCase() : '';
+                if (!mk.includes(term) && !tk.includes(term)) return false;
+            }
+            return true;
+        };
+    },
+
+    getSummaryMatrixRows(payload) {
+        if (!this.summaryData) return [];
+        const filteredCube = this.filterCubeRows(this.summaryData.cube.rows, payload);
+        const rows = new Array(filteredCube.length);
+        for (let i = 0; i < filteredCube.length; i++) {
+            const r = filteredCube[i];
+            rows[i] = {
+                donVi: r[2],
+                nam: r[0],
+                thang: r[1],
+                tieuThu: r[9],
+                tongTien: r[13]
+            };
+        }
+        return rows;
+    },
+
+    async streamDetailRows(payload, onBatch, onProgress) {
+        if (!this.summaryData) return 0;
+        const filteredCube = this.filterCubeRows(this.summaryData.cube.rows, payload);
+        const periods = this.getMatchingPeriods(filteredCube);
+        const matcher = this.buildRowMatcher(payload, true);
+        const totalPeriods = periods.length;
+        const BATCH_SIZE = 4;
+        let totalRows = 0;
+
+        for (let i = 0; i < totalPeriods; i += BATCH_SIZE) {
+            const slice = periods.slice(i, i + BATCH_SIZE);
+            const chunks = await Promise.all(slice.map(p => this.fetchChunkRaw(p.nam, p.thang)));
+            for (let j = 0; j < chunks.length; j++) {
+                const ch = chunks[j];
+                const p = slice[j];
+                if (!ch || !ch.rows) continue;
+                const matched = matcher ? ch.rows.filter(matcher) : ch.rows;
+                if (matched.length > 0) {
+                    totalRows += matched.length;
+                    if (onBatch) await onBatch(matched, p);
+                }
+            }
+            if (onProgress) {
+                onProgress(Math.min(i + slice.length, totalPeriods), totalPeriods, totalRows);
+            }
+        }
+        return totalRows;
     },
 
     getFilters(payload) {
@@ -316,55 +477,132 @@ window.staticEngine = {
             }
         }
 
-        // 4. Nạp dữ liệu chi tiết hóa đơn (Lazy loading Month Chunk)
-        let targetNam = payload.nam && payload.nam.length ? Number(payload.nam[0]) : null;
-        let targetThang = payload.thang && payload.thang.length ? Number(payload.thang[0]) : null;
-
-        if (!targetNam || !targetThang) {
-            // Mặc định lấy tháng mới nhất có sẵn
-            const latest = this.summaryData.monthly[0];
-            if (latest) {
-                targetNam = targetNam || latest.nam;
-                targetThang = targetThang || latest.thang;
-            }
-        }
-
-        let detail_records = [];
-        let total_detail = 0;
+        // 4. Nạp dữ liệu chi tiết hóa đơn trên TẤT CẢ các kỳ khớp bộ lọc (Multi-period Lazy Loading)
+        const matchingPeriods = this.getMatchingPeriods(filteredCube);
+        const searchTerm = (payload.searchTerm || '').trim().toLowerCase();
 
         const pageSize = payload.pageSize || 100;
-        const page = payload.page || 1;
-        const limit = payload.limit !== undefined ? payload.limit : pageSize;
-        const offset = payload.offset !== undefined ? payload.offset : (page - 1) * pageSize;
+        const page = Math.max(1, Number(payload.page) || 1);
+        const limit = payload.limit !== undefined ? Number(payload.limit) : pageSize;
+        const offset = payload.offset !== undefined ? Number(payload.offset) : (page - 1) * pageSize;
 
-        if (targetNam && targetThang) {
-            const chunk = await this.loadChunk(targetNam, targetThang);
-            if (chunk && chunk.objects) {
-                let rows = chunk.objects;
+        let detail_records = [];
+        let total_detail = matchingPeriods.reduce((acc, p) => acc + p.count, 0);
+        let resultSummary = summary;
 
-                if (payload.donVi && payload.donVi.length) rows = rows.filter(r => payload.donVi.includes(r.donVi));
-                if (payload.maTuyenDoc && payload.maTuyenDoc.length) rows = rows.filter(r => payload.maTuyenDoc.includes(r.maTuyenDoc));
-                if (payload.maPhamVi && payload.maPhamVi.length) rows = rows.filter(r => payload.maPhamVi.includes(r.maPhamVi));
-                if (payload.mucDich && payload.mucDich.length) rows = rows.filter(r => payload.mucDich.includes(r.mucDich));
-                if (payload.maDoiTuongGia && payload.maDoiTuongGia.length) rows = rows.filter(r => payload.maDoiTuongGia.includes(r.maDoiTuongGia));
+        if (payload.exportType === 'summary' && !searchTerm && payload.limit === undefined) {
+            // Tab tổng hợp / biểu đồ không cần tải chunk chi tiết
+            detail_records = [];
+        } else if (!searchTerm) {
+            // Không có từ khóa tìm kiếm: chỉ tải đúng 1-2 kỳ giao với [offset, offset + limit)
+            if (limit > 0 && matchingPeriods.length > 0) {
+                const matcher = this.buildRowMatcher(payload, false);
+                let cursor = 0;
+                const endOffset = offset + limit;
 
-                if (payload.searchTerm && payload.searchTerm.trim()) {
-                    const term = payload.searchTerm.trim().toLowerCase();
-                    rows = rows.filter(r => 
-                        (r.maKhachHang && r.maKhachHang.toLowerCase().includes(term)) ||
-                        (r.tenKhachHang && r.tenKhachHang.toLowerCase().includes(term))
-                    );
+                for (let i = 0; i < matchingPeriods.length; i++) {
+                    const p = matchingPeriods[i];
+                    const pEnd = cursor + p.count;
+                    if (pEnd <= offset) {
+                        cursor = pEnd;
+                        continue;
+                    }
+                    if (cursor >= endOffset) break;
+
+                    const chunk = await this.loadChunk(p.nam, p.thang);
+                    if (chunk && chunk.rows) {
+                        const rows = matcher ? chunk.rows.filter(matcher) : chunk.rows;
+                        const localStart = Math.max(0, offset - cursor);
+                        const localEnd = Math.min(rows.length, endOffset - cursor);
+                        for (let k = localStart; k < localEnd; k++) {
+                            detail_records.push(this.rowArrayToObject(rows[k]));
+                        }
+                    }
+                    cursor = pEnd;
+                }
+            }
+        } else {
+            // Có từ khóa tìm kiếm: quét toàn bộ các kỳ khớp bộ lọc (có cache cho phân trang tức thì)
+            const cacheKey = JSON.stringify({
+                builtAt: this.summaryData.builtAt || '',
+                donVi: payload.donVi || [],
+                maTuyenDoc: payload.maTuyenDoc || [],
+                maPhamVi: payload.maPhamVi || [],
+                mucDich: payload.mucDich || [],
+                maDoiTuongGia: payload.maDoiTuongGia || [],
+                nam: payload.nam || [],
+                thang: payload.thang || [],
+                searchTerm
+            });
+
+            let matchedRows;
+            let searchSummary;
+            if (this._lastSearchCache && this._lastSearchCache.key === cacheKey) {
+                matchedRows = this._lastSearchCache.rows;
+                searchSummary = this._lastSearchCache.summary;
+            } else {
+                const matcher = this.buildRowMatcher(payload, true);
+                matchedRows = [];
+                let sSL = 0, sTHT = 0, sVAT = 0, sBVMT = 0, sTong = 0;
+                const maxMPerYear = {};
+                const BATCH_SIZE = 6;
+
+                for (let i = 0; i < matchingPeriods.length; i += BATCH_SIZE) {
+                    const slice = matchingPeriods.slice(i, i + BATCH_SIZE);
+                    const chunks = await Promise.all(slice.map(p => this.fetchChunkRaw(p.nam, p.thang)));
+                    for (let j = 0; j < chunks.length; j++) {
+                        const ch = chunks[j];
+                        if (!ch || !ch.rows) continue;
+                        const rows = matcher ? ch.rows.filter(matcher) : ch.rows;
+                        for (let k = 0; k < rows.length; k++) {
+                            const r = rows[k];
+                            matchedRows.push(r);
+                            const y = r[3], m = r[4];
+                            if (!maxMPerYear[y] || m > maxMPerYear[y]) maxMPerYear[y] = m;
+                            sSL += Number(r[9]) || 0;
+                            sTHT += Number(r[10]) || 0;
+                            sVAT += Number(r[11]) || 0;
+                            sBVMT += Number(r[12]) || 0;
+                            sTong += Number(r[14]) || 0;
+                        }
+                    }
                 }
 
-                total_detail = rows.length;
-                detail_records = rows.slice(offset, offset + limit);
+                const uniqueKH = new Set();
+                for (let i = 0; i < matchedRows.length; i++) {
+                    const r = matchedRows[i];
+                    if (r[1] && r[4] === maxMPerYear[r[3]]) {
+                        uniqueKH.add(r[1]);
+                    }
+                }
+
+                searchSummary = {
+                    tongSảnLượng: sSL,
+                    tongThànhTiền: sTHT,
+                    tongVAT: sVAT,
+                    tongPhíBVMT: sBVMT,
+                    tongTiền: sTong,
+                    tongKháchHàng: uniqueKH.size,
+                    tongHóaĐơn: matchedRows.length
+                };
+
+                this._lastSearchCache = { key: cacheKey, rows: matchedRows, summary: searchSummary };
+            }
+
+            resultSummary = searchSummary;
+            total_detail = matchedRows.length;
+            if (limit > 0) {
+                const sliceEnd = Math.min(matchedRows.length, offset + limit);
+                for (let k = offset; k < sliceEnd; k++) {
+                    detail_records.push(this.rowArrayToObject(matchedRows[k]));
+                }
             }
         }
 
         const totalPages = Math.max(1, Math.ceil(total_detail / pageSize));
 
         return {
-            summary,
+            summary: resultSummary,
             grouped_records: stat_grouped,
             detail_records,
             yoy_metadata,

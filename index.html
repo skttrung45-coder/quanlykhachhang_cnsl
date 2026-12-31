@@ -1691,7 +1691,7 @@
                     window.lastTotalPages = data.totalPages || 1;
                     if (data.totalPages > 1) {
                         paginationControls.classList.remove('hidden');
-                        pageInfo.innerText = `Trang ${data.currentPage} / ${data.totalPages}`;
+                        pageInfo.innerText = `Trang ${_vnNumFmt.format(data.currentPage)} / ${_vnNumFmt.format(data.totalPages)}`;
                         paginationControls.children[0].disabled = (data.currentPage <= 1);
                         paginationControls.children[1].disabled = (data.currentPage <= 1);
                         paginationControls.children[3].disabled = (data.currentPage >= data.totalPages);
@@ -1720,9 +1720,10 @@
                     `;
                     
                     const records = data.detail_records;
+                    const totalDetail = data.total_detail !== undefined ? data.total_detail : summary.tongHóaĐơn;
                     const startIdx = records.length > 0 ? (data.currentPage - 1) * PAGE_SIZE + 1 : 0;
-                    const endIdx = records.length > 0 ? Math.min(data.currentPage * PAGE_SIZE, summary.tongHóaĐơn) : 0;
-                    document.getElementById('record-count').innerText = `Hiển thị ${new Intl.NumberFormat('vi-VN').format(startIdx)} - ${new Intl.NumberFormat('vi-VN').format(endIdx)} / ${new Intl.NumberFormat('vi-VN').format(summary.tongHóaĐơn)} hóa đơn (${new Intl.NumberFormat('vi-VN').format(summary.tongKháchHàng)} khách hàng - 100 dòng/trang)`;
+                    const endIdx = records.length > 0 ? Math.min(data.currentPage * PAGE_SIZE, totalDetail) : 0;
+                    document.getElementById('record-count').innerText = `Hiển thị ${_vnNumFmt.format(startIdx)} - ${_vnNumFmt.format(endIdx)} / ${_vnNumFmt.format(totalDetail)} hóa đơn (${_vnNumFmt.format(summary.tongKháchHàng)} khách hàng - 100 dòng/trang)`;
                     
                     if (records.length === 0) {
                         dataRows.innerHTML = `
